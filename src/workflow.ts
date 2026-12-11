@@ -6,7 +6,7 @@ export const STEPS = [
   { num: "02", label: "HAZARDS" },
   { num: "03", label: "CONTROLS" },
   { num: "04", label: "PERMIT DETAILS" },
-  { num: "05", label: "REVIEW" },
+  { num: "05", label: "FINAL CHECK" },
   { num: "06", label: "AUTHORIZATION" },
 ] as const;
 
@@ -178,9 +178,29 @@ export function authorizationRoles(draft: PermitDraft): AuthRole[] {
     { id: "supervisor", label: "Shift Supervisor", required: true },
     { id: "requester", label: "Requester", required: true },
     { id: "craft", label: "Craft / Permit Receiver", required: true },
-    ...permitType(draft.kind).roles.map((role) => ({ ...role })),
   ];
-  const hotWorkSelected = draft.hazards.includes("fire/hot work") || draft.controls.includes("fire watch");
+  const seen = new Set(roles.map((role) => role.id));
+  for (const kind of draft.activities?.length
+    ? (() => {
+        // Lazy import avoided: specialty roles from primary + activity-driven kinds.
+        const kinds = new Set<PermitKind>([draft.kind]);
+        if (draft.activities.includes("HOT_WORK")) kinds.add("hot-work");
+        if (draft.activities.includes("CONFINED_SPACE")) kinds.add("confined-space");
+        if (draft.activities.includes("OPENING_BLINDING")) kinds.add("opening-blinding");
+        if (draft.activities.includes("EXCAVATION")) kinds.add("excavation");
+        if (draft.activities.includes("LIVE_ELECTRICAL")) kinds.add("live-electrical");
+        return [...kinds];
+      })()
+    : [draft.kind]) {
+    for (const role of permitType(kind).roles) {
+      if (seen.has(role.id)) continue;
+      seen.add(role.id);
+      roles.push({ ...role });
+    }
+  }
+  const hotWorkSelected = draft.hazards.includes("fire/hot work")
+    || draft.controls.includes("fire watch")
+    || (draft.activities ?? []).includes("HOT_WORK");
   if (hotWorkSelected) {
     const fireWatch = roles.find((role) => role.id === "firewatch");
     if (fireWatch) fireWatch.required = true;
@@ -194,6 +214,7 @@ export function emptyDraft(kind: PermitKind = "general"): PermitDraft {
     id: "",
     code: "",
     kind,
+    activities: [],
     step: 0,
     area: "",
     areaId: "",
@@ -212,6 +233,7 @@ export function emptyDraft(kind: PermitKind = "general"): PermitDraft {
     fields: {},
     names: {},
     signatures: {},
+    retainedModuleState: {},
     updated: "",
     permitNumber: null,
     outboxStatus: "",

@@ -3,7 +3,13 @@ import { usePermits } from "../state/PermitStore";
 import type { Permit } from "../types";
 import { permitWhen } from "../services/permitDetailPresentation";
 import { permitType, personName } from "../permitTypes";
-import { kindTitle } from "../workflow";
+import {
+  displayPermitTitle,
+  fromLegacyPermitType,
+  isClassificationCode,
+  resolveClassifications,
+} from "../services/permitClassification";
+import { serverPermitType } from "../services/generalWorkDraft";
 import { ContextualBack } from "../components/ContextualBack";
 import { PermitDocumentActions } from "../components/PermitDocumentActions";
 import { useComposition } from "../components/Composition";
@@ -103,7 +109,7 @@ export function PermitDetail() {
         <div className="detail-identity">
           <div className="detail-id mono">{permit.id}</div>
           <h1 className="detail-title">
-            {kindTitle(permit.kind)}
+            {permitDisplayTitle(permit)}
             <span className="rev mono">· REV {permit.revision}</span>
           </h1>
           <div className="status-row">
@@ -454,6 +460,16 @@ export function PermitDetail() {
       </div>
     </div>
   );
+}
+
+function permitDisplayTitle(permit: Permit): string {
+  const codes = (permit.classifications ?? [])
+    .map((code) => code.trim())
+    .filter(isClassificationCode);
+  const set = codes.length > 0
+    ? resolveClassifications(codes)
+    : fromLegacyPermitType(serverPermitType(permit.kind));
+  return displayPermitTitle(set);
 }
 
 function windowOf(permit: Permit): string {

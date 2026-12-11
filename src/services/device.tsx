@@ -3,6 +3,7 @@ import { checkingPlantLink, syncMayStart, type PlantLink, type PlantLinkSnapshot
 import { presentAreaCatalog, type AreaCatalog, type AreaRecord } from "./areas";
 import { refreshAreaCatalog } from "./areaRefresh";
 import { refreshEquipmentCatalog } from "./equipmentRefresh";
+import { refreshPublishedForms } from "./formRefresh";
 import { listCachedAreas, notePlantContact, noteSyncCycle, onLocalStoreChanged, readLocalStatus, type LocalView } from "./localStore";
 import { pushGeneralWorkCreates, pushPermitRevisions, pushPermitSubmissions, type PushStep } from "./permitPush";
 import { startPlantLinkMonitor } from "./plantLink";
@@ -124,6 +125,12 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
         setSyncProgress(null);
         return;
       }
+      if (stopped || signal.aborted || !syncMayStart(linkRef.current)) {
+        await noteSyncCycle("stopped").catch(() => undefined);
+        if (!stopped) setSyncProgress(null);
+        return;
+      }
+      await refreshPublishedForms({ link: linkRef.current, signal });
       if (stopped || signal.aborted || !syncMayStart(linkRef.current)) {
         await noteSyncCycle("stopped").catch(() => undefined);
         if (!stopped) setSyncProgress(null);

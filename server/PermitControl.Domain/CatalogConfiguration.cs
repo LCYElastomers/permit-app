@@ -21,6 +21,8 @@ public sealed class HazardDefinition
     public bool Enabled { get; set; } = true;
     public int DisplayOrder { get; set; }
     public string? ApplicablePermitTypes { get; set; }
+    /// <summary>Development/unapproved catalog rows must not satisfy production readiness.</summary>
+    public bool IsPlaceholder { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
 }
@@ -34,6 +36,7 @@ public sealed class ControlDefinition
     public bool Enabled { get; set; } = true;
     public int DisplayOrder { get; set; }
     public string? ApplicablePermitTypes { get; set; }
+    public bool IsPlaceholder { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
 }
@@ -47,6 +50,46 @@ public sealed class PpeDefinition
     public bool Enabled { get; set; } = true;
     public int DisplayOrder { get; set; }
     public PpeClassification Classification { get; set; } = PpeClassification.ADDITIONAL;
+    public bool IsPlaceholder { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? UpdatedAt { get; set; }
+}
+
+public sealed class MaterialDefinition
+{
+    public Guid Id { get; set; }
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public bool Enabled { get; set; } = true;
+    public int DisplayOrder { get; set; }
+    public bool IsPlaceholder { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? UpdatedAt { get; set; }
+}
+
+public sealed class DepartmentDefinition
+{
+    public Guid Id { get; set; }
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public bool Enabled { get; set; } = true;
+    public int DisplayOrder { get; set; }
+    public bool IsPlaceholder { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? UpdatedAt { get; set; }
+}
+
+public sealed class FireExtinguisherDefinition
+{
+    public Guid Id { get; set; }
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public bool Enabled { get; set; } = true;
+    public int DisplayOrder { get; set; }
+    public bool IsPlaceholder { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
 }
@@ -87,6 +130,7 @@ public sealed class PermitFieldDefinition
     public bool Required { get; set; }
     public int DisplayOrder { get; set; }
     public bool Enabled { get; set; } = true;
+    public bool IsPlaceholder { get; set; }
     public int ConfigurationVersion { get; set; } = 1;
 }
 
@@ -98,6 +142,7 @@ public sealed class PermitFieldChoice
     public string Label { get; set; } = "";
     public string? Description { get; set; }
     public int DisplayOrder { get; set; }
+    public bool IsPlaceholder { get; set; }
     public bool Enabled { get; set; } = true;
     public PermitFieldDefinition? Field { get; set; }
 }
@@ -137,7 +182,8 @@ public static class CatalogRules
 {
     public static readonly string[] FieldTypes =
     [
-        "TEXT", "MULTILINE_TEXT", "YES_NO", "NUMBER", "DECIMAL", "DATE", "TIME", "DATETIME", "SINGLE_SELECT", "MULTI_SELECT",
+        "TEXT", "MULTILINE_TEXT", "YES_NO", "CHECKBOX", "NUMBER", "DECIMAL", "DATE", "TIME", "DATETIME",
+        "SINGLE_SELECT", "MULTI_SELECT", "CATALOG_PICKER", "PERSON_PICKER",
     ];
 
     public static readonly string[] RuleActions =

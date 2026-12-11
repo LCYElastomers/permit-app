@@ -27,10 +27,23 @@ Getac / desktop  --HTTPS-->  Permit Control API  --PostgreSQL-->  opf_equipment*
 
 | Setting | Value |
 | --- | --- |
-| Encrypt | `true` |
-| TrustServerCertificate | `false` (certificate validation required) |
+| Encrypt | `true` (always; never disabled) |
+| TrustServerCertificate | `false` by default (certificate validation required) |
 | Access | read-only credentials |
 | Writes to WMS_DATA | none |
+
+### Temporary TLS trust override
+
+`OPF_SQL_TRUST_SERVER_CERTIFICATE` (or `OpfSql:TrustServerCertificate`) defaults to **false**.
+
+When **true** (temporary testing only):
+
+- `Encrypt=true` (unchanged)
+- `TrustServerCertificate=true`
+
+Use this only when the plant SQL Server presents a self-signed certificate that is not trusted by the connector host (for example Ubuntu against `BTP-SQL2022` / `WMS_DATA`) or whose subject does not match the requested hostname. The connector logs a clear warning when validation is disabled.
+
+**Production:** install a trusted SQL Server certificate with a DNS identity that matches the hostname the connector uses. Do not leave `OPF_SQL_TRUST_SERVER_CERTIFICATE=true` in production. Do not disable encryption. Do not change SQL Server or LOTO for this setting.
 
 ODBC remains an option only if the plant SQL Server environment requires it. The Python LOTO ODBC choice does not require Permit Control to use ODBC.
 
@@ -123,8 +136,9 @@ Actions (authorized administrators):
 
 - Credentials stay server-side on the connector (`OPF_SQL_*` / `OpfSql:*`)
 - Read-only SQL Server account
-- TLS certificate validation enabled (`TrustServerCertificate=false`)
-- Status endpoints expose only sanitized states and summaries
+- TLS encryption always on; certificate validation on by default (`TrustServerCertificate=false`)
+- `OPF_SQL_TRUST_SERVER_CERTIFICATE=true` is a temporary testing override only; connector warns when enabled
+- Status endpoints expose only sanitized states and summaries (never credentials or connection strings)
 - Desktop never holds OPF credentials and never queries SQL Server
 
 ## Deployment requirements
@@ -136,15 +150,18 @@ Actions (authorized administrators):
 | Variable | Purpose |
 | --- | --- |
 | `PERMIT_DB_*` / `ConnectionStrings:PermitDatabase` | PostgreSQL (same plant DB as API) |
-| `OPF_SQL_HOST` | SQL Server host |
+| `OPF_SQL_HOST` | SQL Server host (e.g. `BTP-SQL2022`) |
 | `OPF_SQL_PORT` | Optional, default 1433 |
 | `OPF_SQL_DATABASE` | Default `WMS_DATA` |
 | `OPF_SQL_USER` / `OPF_SQL_PASSWORD` | Read-only credentials |
+| `OPF_SQL_TRUST_SERVER_CERTIFICATE` | Optional, default `false`. Temporary testing only when the plant cert is self-signed / hostname mismatch |
 | `EquipmentConnector:RefreshMinutes` | Schedule (default 60) |
 | `EquipmentConnector:PollSeconds` | Command poll (default 5) |
 
-4. Ensure SQL Server presents a TLS certificate trusted by the connector host.
+4. Production: ensure SQL Server presents a TLS certificate trusted by the connector host with a matching DNS identity. For temporary lab/test against a self-signed cert only, set `OPF_SQL_TRUST_SERVER_CERTIFICATE=true` on the connector.
 5. Keep API and connector processes independent; API does not require live WMS_DATA for normal permit requests.
+
+**Redeploy:** changing `OPF_SQL_TRUST_SERVER_CERTIFICATE` (or shipping the connector TLS override) requires redeploying / restarting **PermitControl.EquipmentConnector only**. The Permit Control API, desktop app, PostgreSQL schema, and LOTO are unaffected.
 
 ## Tests
 

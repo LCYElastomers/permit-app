@@ -23,6 +23,7 @@
     <ProjectReference Include="..\PermitControl.Domain\PermitControl.Domain.csproj" />
     <ProjectReference Include="..\PermitControl.Application\PermitControl.Application.csproj" />
     <ProjectReference Include="..\PermitControl.Infrastructure\PermitControl.Infrastructure.csproj" />
+    <ProjectReference Include="..\PermitControl.EquipmentConnector\PermitControl.EquipmentConnector.csproj" />
   </ItemGroup>
 
 </Project>

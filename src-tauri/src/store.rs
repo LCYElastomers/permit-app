@@ -1695,7 +1695,20 @@ fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 }
 
 fn catalog_name(catalog: &str) -> bool {
-    matches!(catalog, "equipment" | "contractors" | "work-types" | "hazards" | "controls" | "ppe" | "templates")
+    matches!(
+        catalog,
+        "equipment"
+            | "contractors"
+            | "work-types"
+            | "hazards"
+            | "controls"
+            | "ppe"
+            | "templates"
+            | "forms"
+            | "materials"
+            | "departments"
+            | "fire-extinguishers"
+    )
 }
 
 fn validate_catalog(rows: &[CatalogInput]) -> Result<Vec<CatalogInput>, StoreError> {
@@ -1705,7 +1718,8 @@ fn validate_catalog(rows: &[CatalogInput]) -> Result<Vec<CatalogInput>, StoreErr
         let id = row.id.trim();
         let code = row.code.trim();
         let name = row.name.trim();
-        if id.is_empty() || code.is_empty() || name.is_empty() || code.len() > 40 || name.len() > 160 || row.payload.len() > 2000 {
+        // Published form packs need a larger payload than short catalog rows.
+        if id.is_empty() || code.is_empty() || name.is_empty() || code.len() > 40 || name.len() > 160 || row.payload.len() > 200_000 {
             return Err(StoreError::InvalidCatalog);
         }
         if !seen.insert(id.to_string()) {

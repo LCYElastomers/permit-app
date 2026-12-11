@@ -67,6 +67,8 @@ export interface Condition {
 export interface Permit {
   id: string;
   kind: PermitKind;
+  /** Classification codes for archive MATCH_ANY / MATCH_ALL (legacy falls back to kind). */
+  classifications?: string[];
   status: PermitStatus;
   revision: string;
   area: string;
@@ -139,6 +141,8 @@ export interface PermitDraft {
   id: string;
   code: string;
   kind: PermitKind;
+  /** Stable work activity codes driving classification (working_state v3). */
+  activities: string[];
   step: number;
   area: string;
   areaId: string;
@@ -157,6 +161,8 @@ export interface PermitDraft {
   fields: Record<string, string>;
   names: Record<string, string>;
   signatures: Record<string, { name: string; time: string }>;
+  /** Specialty answers retained when a classification becomes inactive. */
+  retainedModuleState: Record<string, Record<string, string>>;
   updated: string;
   permitNumber: string | null;
   outboxStatus: string;

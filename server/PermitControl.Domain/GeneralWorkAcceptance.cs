@@ -16,6 +16,8 @@ public sealed class GeneralWorkBody
     /// Authoritative multi-classification set when present. PermitType is derived as Primary.
     /// </summary>
     public IReadOnlyList<ClassificationInput>? Classifications { get; init; }
+    /// <summary>Stable work-activity codes from working_state v3.</summary>
+    public IReadOnlyList<string>? Activities { get; init; }
     public Guid? AreaId { get; init; }
     public string? AreaName { get; init; }
     public string? OtherAreaDescription { get; init; }
@@ -119,6 +121,9 @@ public sealed class RevisionPlan
     public required IReadOnlyList<PermitControlRecord> Controls { get; init; }
     public required IReadOnlyList<PermitPpe> Ppe { get; init; }
     public required IReadOnlyList<PermitModuleFact> ModuleFacts { get; init; }
+    public IReadOnlyList<PermitClassification> Classifications { get; init; } = [];
+    public IReadOnlyList<PermitModule> Modules { get; init; } = [];
+    public bool ReplaceModules { get; init; }
 }
 
 public sealed class GeneralWorkPlan
@@ -315,6 +320,18 @@ public static class GeneralWorkAcceptance
             .Select(kind => Module(permit.Id, kind, required: true))
             .ToList();
         AddApplicableModules(modules, permitType, permit.Id, body);
+        if (WorkActivityMapping.RequiresLotoIsolation(body.Activities)
+            && modules.All(item => item.Kind != PermitModuleKind.LOTO_ISOLATION))
+        {
+            modules.Add(Module(permit.Id, PermitModuleKind.LOTO_ISOLATION, required: true));
+        }
+
+        if (Labels(body.Hazards).Any(label => string.Equals(label, "fall", StringComparison.OrdinalIgnoreCase))
+            && modules.All(item => item.Kind != PermitModuleKind.WORKING_AT_HEIGHT))
+        {
+            modules.Add(Module(permit.Id, PermitModuleKind.WORKING_AT_HEIGHT, required: true));
+        }
+
         var moduleFacts = ModuleFacts(permit.Id, body);
         var classifications = PermitClassificationModel.Materialize(
             permit.Id,
@@ -462,6 +479,7 @@ public static class GeneralWorkAcceptance
 
     /// <summary>
     /// Replaces preparation on the same permit. The number, id, status, and revision stay.
+    /// Classifications and PermitType are rewritten for the current revision from the push body.
     /// </summary>
     public static RevisionPlan BuildRevision(Permit permit, GeneralWorkPush push, DateTimeOffset recordedAt)
     {
@@ -470,7 +488,26 @@ public static class GeneralWorkAcceptance
         if (body.WorkOrder is not null) permit.WorkOrder = body.WorkOrder.Trim();
         if (body.AreaId is Guid areaId && areaId != Guid.Empty) permit.AreaId = areaId;
         permit.OtherAreaDescription = OtherDescription(body);
+        var classificationSet = ResolveClassificationSet(body);
+        permit.PermitType = classificationSet.Primary;
         permit.UpdatedAt = recordedAt;
+        var modules = PermitRequirementContract.UnionModules(classificationSet.Applicable.Select(item => item.Code))
+            .Select(kind => Module(permit.Id, kind, required: true))
+            .ToList();
+        AddApplicableModules(modules, classificationSet.Primary, permit.Id, body);
+        if (WorkActivityMapping.RequiresLotoIsolation(body.Activities)
+            && modules.All(item => item.Kind != PermitModuleKind.LOTO_ISOLATION))
+        {
+            modules.Add(Module(permit.Id, PermitModuleKind.LOTO_ISOLATION, required: true));
+        }
+
+        var hazards = Labels(body.Hazards).ToArray();
+        if (hazards.Any(label => string.Equals(label, "fall", StringComparison.OrdinalIgnoreCase))
+            && modules.All(item => item.Kind != PermitModuleKind.WORKING_AT_HEIGHT))
+        {
+            modules.Add(Module(permit.Id, PermitModuleKind.WORKING_AT_HEIGHT, required: true));
+        }
+
         return new RevisionPlan
         {
             Permit = permit,
@@ -495,10 +532,18 @@ public static class GeneralWorkAcceptance
                 EventType = PermitEventType.PERMIT_REVISED,
                 ReceivedAt = recordedAt,
             },
-            Hazards = Labels(body.Hazards).Select(label => new PermitHazard { Id = Guid.NewGuid(), PermitId = permit.Id, Label = label }).ToArray(),
+            Hazards = hazards.Select(label => new PermitHazard { Id = Guid.NewGuid(), PermitId = permit.Id, Label = label }).ToArray(),
             Controls = Labels(body.Controls).Select(label => new PermitControlRecord { Id = Guid.NewGuid(), PermitId = permit.Id, Label = label }).ToArray(),
             Ppe = Labels(body.Ppe).Select(label => new PermitPpe { Id = Guid.NewGuid(), PermitId = permit.Id, Label = label }).ToArray(),
             ModuleFacts = ModuleFacts(permit.Id, body),
+            Classifications = PermitClassificationModel.Materialize(
+                permit.Id,
+                permit.CurrentRevision,
+                classificationSet,
+                ClassificationSource.ENGINE,
+                recordedAt),
+            Modules = modules,
+            ReplaceModules = true,
         };
     }
 
@@ -595,6 +640,9 @@ public static class GeneralWorkAcceptance
 
             if (codes.Count > 0) return PermitClassificationModel.Resolve(codes);
         }
+
+        var fromActivities = WorkActivityMapping.ClassificationsFrom(body.Activities);
+        if (fromActivities.Count > 0) return PermitClassificationModel.Resolve(fromActivities);
 
         if (PermitModuleComposition.TryType(body.PermitType, out var legacy))
         {

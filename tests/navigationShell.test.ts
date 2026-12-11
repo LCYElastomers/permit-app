@@ -22,11 +22,13 @@ describe("navigation shell", () => {
     expect(screenLabel("active")).toBe("Permits");
   });
 
-  it("selects a permit type before the workflow and does not keep type tabs on every step", () => {
+  it("opens the unified permit workflow without a six-type chooser", () => {
     const workflow = source("../src/screens/NewPermit.tsx");
-    expect(workflow).toContain("Select Permit Type");
-    expect(workflow).toContain("Change permit type");
-    expect(workflow).not.toContain('aria-label="Permit type"');
+    expect(workflow).not.toContain("Select Permit Type");
+    expect(workflow).not.toContain("Change permit type");
+    expect(workflow).not.toContain("TypeChooser");
+    expect(workflow).toContain("WORK ACTIVITIES");
+    expect(workflow).toContain("draftDisplayTitle");
     expect(workflow).toContain("PERMIT READINESS");
     const detail = source("../src/screens/PermitDetail.tsx");
     const authorization = source("../src/components/AuthorizationPanel.tsx");

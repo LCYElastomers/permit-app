@@ -5,11 +5,29 @@ namespace PermitControl.EquipmentConnector;
 
 /// <summary>
 /// Read-only WMS_DATA access via Microsoft.Data.SqlClient.
-/// Encrypt=true with certificate validation enabled (TrustServerCertificate=false).
+/// Always Encrypt=true. Certificate validation defaults on; may be relaxed only via
+/// OPF_SQL_TRUST_SERVER_CERTIFICATE for temporary testing against self-signed plant certs.
 /// </summary>
-public sealed class WmsEquipmentReader(IConfiguration configuration, ILogger<WmsEquipmentReader> log)
+public sealed class WmsEquipmentReader
 {
+    private readonly IConfiguration configuration;
+    private readonly ILogger<WmsEquipmentReader> log;
+    private readonly bool trustServerCertificate;
+
+    public WmsEquipmentReader(IConfiguration configuration, ILogger<WmsEquipmentReader> log)
+    {
+        this.configuration = configuration;
+        this.log = log;
+        trustServerCertificate = OpfSqlTlsSettings.ReadTrustServerCertificate(configuration);
+        if (trustServerCertificate)
+        {
+            log.LogWarning(OpfSqlTlsSettings.DisabledValidationWarning);
+        }
+    }
+
     public bool IsConfigured => BuildConnectionString() is not null;
+
+    public bool TrustServerCertificateEnabled => trustServerCertificate;
 
     public async Task<(string State, string? ErrorCode, string? ErrorSummary)> CheckAsync(CancellationToken cancellationToken)
     {
@@ -97,14 +115,15 @@ public sealed class WmsEquipmentReader(IConfiguration configuration, ILogger<Wms
         }
 
         var port = configuration["OPF_SQL_PORT"] ?? configuration["OpfSql:Port"] ?? "1433";
+        var tls = OpfSqlTlsSettings.ResolveTls(trustServerCertificate);
         var builder = new SqlConnectionStringBuilder
         {
             DataSource = $"{host.Trim()},{port.Trim()}",
             InitialCatalog = database.Trim(),
             UserID = user.Trim(),
             Password = password,
-            Encrypt = true,
-            TrustServerCertificate = false,
+            Encrypt = tls.Encrypt,
+            TrustServerCertificate = tls.TrustServerCertificate,
             PersistSecurityInfo = false,
             ConnectTimeout = 15,
             ApplicationName = "PermitControl.EquipmentConnector",

@@ -60,9 +60,6 @@ public sealed class ReferenceController(IDatabaseAvailability database) : Contro
     [HttpGet("contractors")]
     public IActionResult Contractors() => UnavailableOrNotImplemented();
 
-    [HttpGet("archive")]
-    public IActionResult Archive() => UnavailableOrNotImplemented();
-
     [HttpGet("archive/{id:guid}")]
     public IActionResult ArchiveItem(Guid id) => UnavailableOrNotImplemented();
 
@@ -135,8 +132,14 @@ public sealed class SyncController(IDatabaseAvailability database, IGeneralWorkS
                 : new GeneralWorkBody
                 {
                     PermitType = permit.PermitType ?? "",
+                    Classifications = permit.Classifications?
+                        .Where(item => !string.IsNullOrWhiteSpace(item.Code))
+                        .Select(item => new ClassificationInput { Code = item.Code!.Trim(), DisplayOrder = item.DisplayOrder })
+                        .ToArray(),
+                    Activities = permit.Activities,
                     AreaId = permit.AreaId,
                     AreaName = permit.AreaName,
+                    OtherAreaDescription = permit.OtherAreaDescription,
                     EquipmentTag = permit.EquipmentTag,
                     WorkOrder = permit.WorkOrder,
                     JobDescription = permit.JobDescription,
@@ -156,6 +159,15 @@ public sealed class SyncController(IDatabaseAvailability database, IGeneralWorkS
                     Coordination = permit.Coordination,
                     HeightControls = permit.HeightControls,
                     Exclusions = permit.Exclusions,
+                    ModuleFacts = permit.ModuleFacts?
+                        .Where(item => !string.IsNullOrWhiteSpace(item.Name))
+                        .Select(item => new ModuleFactInput
+                        {
+                            Module = item.Module ?? "CORE",
+                            Name = item.Name!.Trim(),
+                            Value = item.Value ?? "",
+                        })
+                        .ToArray(),
                 },
         };
     }

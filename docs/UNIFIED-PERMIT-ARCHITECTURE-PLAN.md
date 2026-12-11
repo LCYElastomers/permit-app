@@ -1,9 +1,11 @@
 # Unified Permit Architecture Plan
 
-**Status:** Architecture plan + Phase 1 foundation in progress; OPF equipment catalog connector implemented (see `docs/OPF-EQUIPMENT-INTEGRATION.md`; WO/WR still out of scope)  
+**Status:** Phase 1–2A + Phase 3 conditional forms/Final Permit Check implemented; OPF equipment catalog connector implemented (see `docs/OPF-EQUIPMENT-INTEGRATION.md`; WO/WR still out of scope)  
 **Date:** 2026-12-11  
 **Scope:** Transition Permit Control from six separately initiated permit types into one intelligent, dynamically classified Permit-to-Work workflow  
-**Phase 1:** See [PHASE-1-UNIFIED-PERMIT-FOUNDATION.md](./PHASE-1-UNIFIED-PERMIT-FOUNDATION.md) for approved decisions and implemented contracts  
+**Phase 1:** See [PHASE-1-UNIFIED-PERMIT-FOUNDATION.md](./PHASE-1-UNIFIED-PERMIT-FOUNDATION.md)  
+**Phase 2A:** See [PHASE-2A-UNIFIED-PERMIT-CREATION.md](./PHASE-2A-UNIFIED-PERMIT-CREATION.md)  
+**Phase 3:** See [PHASE-3-SMART-CONDITIONAL-FORMS.md](./PHASE-3-SMART-CONDITIONAL-FORMS.md)  
 **OPF equipment:** See §23 and `docs/OPF-EQUIPMENT-INTEGRATION.md` — dedicated connector + PostgreSQL catalog + SQLite cache + admin status; do not query OPF from the desktop; WO/WR not in this pass  
 **Constraint for remaining phases:** Do not replace New Permit UI, scanning, or AI until their phases; do not delete operational test data without the controlled reset procedure
 
@@ -853,12 +855,12 @@ Compatibility strategies:
 
 **Acceptance**
 
-- [ ] New permit starts as GENERAL WORK PERMIT without type picker  
-- [ ] Multi-specialty classifications stored as rows with DisplayOrder  
-- [ ] Titles match §5.3 examples; never “COMBINED WORK PERMIT”  
-- [ ] Changing specialty does not require restart; prior answers retained  
-- [ ] Archive filter by Hot Work returns multi-class permits including Hot Work  
-- [ ] Historical permits still readable with original meaning  
+- [x] New permit starts as GENERAL WORK PERMIT without type picker  
+- [x] Multi-specialty classifications stored as rows with DisplayOrder  
+- [x] Titles match §5.3 examples; never “COMBINED WORK PERMIT”  
+- [x] Changing specialty does not require restart; prior answers retained  
+- [x] Archive filter by Hot Work returns multi-class permits including Hot Work  
+- [x] Historical permits still readable with original meaning  
 - [x] Desktop never opens OPF SQL Server; all equipment master reads go through Permit Control API  
 - [x] Searchable Equipment/Tag selection works from the offline SQLite cache after at least one successful catalog sync  
 - [x] Manual equipment entry remains available and does not require OPF or Plant Link  

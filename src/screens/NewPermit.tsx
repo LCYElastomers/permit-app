@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { contractors } from "../data/mock";
-import { GENERAL_EXCLUSIONS, PERMIT_TYPES, typeRecommendations } from "../permitTypes";
 import { plantClock } from "../plantClock";
-import { areaIdForName, areaPickerMessage, areaSelection, type AreaCatalog } from "../services/areas";
+import { areaIdForName, areaPickerMessage, areaSelection } from "../services/areas";
 import { focusSpecifyAreaField, formatAreaLabel, isOtherArea, OTHER_AREA_DESCRIPTION_MAX } from "../services/plantAreas";
 import { PICKER_SEARCH_MINIMUM } from "../services/picker";
 import { catalogLabel } from "../services/catalogLabels";
@@ -14,23 +13,46 @@ import { describePermitSave } from "../services/syncStatus";
 import { draftDocumentTarget, documentActionPlacement } from "../services/permitDocumentActions";
 import { localFailureMessage, logLocalSaveFailure } from "../services/localStore";
 import { readinessFromDraft } from "../services/readinessIssues";
+import {
+  applicableDetailFields,
+  applyActivityChange,
+  draftDisplayTitle,
+  unresolvedActivities,
+  WORK_ACTIVITIES,
+} from "../services/workActivities";
+import {
+  DEFAULT_ADDITIONAL_PPE,
+  DEFAULT_DEPARTMENTS,
+  DEFAULT_FIRE_EXTINGUISHERS,
+  DEFAULT_MATERIALS,
+  DEFAULT_PLANT_STANDARD_PPE,
+  evaluateRequirements,
+  getDepartmentsCatalog,
+  getFireExtinguisherCatalog,
+  getMaterialsCatalog,
+  getPpeCatalog,
+  multiSelectValues,
+  retainHiddenAnswers,
+  toggleMultiSelect,
+  visibleFieldDefinitions,
+  type PublishedFieldDefinition,
+} from "../services/conditionalForm";
 import { usePermits } from "../state/PermitStore";
-import type { PermitDraft, PermitKind } from "../types";
+import type { PermitDraft } from "../types";
 import {
   CONTROLS,
   HAZARDS,
   STEPS,
   authorizationRoles,
   canSubmitForReview,
-  detailFields,
   issueBlockers,
   preparationGaps,
-  kindTitle,
   toggleItem,
 } from "../workflow";
 import { useComposition } from "../components/Composition";
 import { PermitDocumentActions } from "../components/PermitDocumentActions";
 import { EquipmentPicker } from "../components/EquipmentPicker";
+import { YesNoControl } from "../components/YesNoControl";
 import { Field, Section, TouchSelect } from "../components/ui";
 import { ContextualBack } from "../components/ContextualBack";
 const COMPANIES = contractors.filter((item) => item.name !== "LCY").map((item) => item.name);
@@ -48,7 +70,7 @@ export function NewPermit() {
   const blockers = issueBlockers(form);
   const step = STEPS[form.step] ?? STEPS[0];
   const saveLine = saveError || describePermitSave(form, link.link);
-  const [typeChosen, setTypeChosen] = useState(() => Boolean(form.id) || form.step > 0);
+  const title = draftDisplayTitle(form);
 
   const patch = (partial: Partial<PermitDraft>) => {
     updateForm((current) => ({ ...current, ...partial }));
@@ -61,16 +83,25 @@ export function NewPermit() {
     updateForm((current) => (current.areaId ? current : { ...current, areaId }));
   }, [catalog, form.area, form.areaId, updateForm]);
 
+  useEffect(() => {
+    const user = identity.user;
+    if (!user || form.id) return;
+    if (form.names.authorizer?.trim()) return;
+    updateForm((current) => {
+      if (current.id || current.names.authorizer?.trim()) return current;
+      return {
+        ...current,
+        names: { ...current.names, authorizer: user.displayName },
+      };
+    });
+  }, [identity.user, form.id, form.names.authorizer, updateForm]);
+
   const setField = (key: string, value: string) => {
     updateForm((current) => ({ ...current, fields: { ...current.fields, [key]: value } }));
   };
 
   return (
     <div className="screen fill workflow">
-      {typeChosen ? null : (
-        <TypeChooser onSelect={(kind) => { patch({ kind, step: 0 }); setTypeChosen(true); }} />
-      )}
-      {typeChosen ? (
       <>
       {originSnapshot?.captured ? <ContextualBack permitNumber={form.permitNumber ?? undefined} /> : null}
       <div className="steps">
@@ -100,16 +131,11 @@ export function NewPermit() {
 
       <div className="kind-bar">
         <div className="kind-meta mono">
-          {kindTitle(form.kind)}
+          {title}
           {" · "}
           {form.permitNumber ? form.permitNumber : form.id ? `LOCAL DRAFT ${localDraftLabel(form.id)}` : "UNSAVED"}
         </div>
-        {form.step === 0 ? (
-          <button type="button" className="btn btn-ghost" onClick={() => setTypeChosen(false)}>
-            Change permit type
-          </button>
-        ) : null}
-        <button type="button" className="btn btn-ghost" onClick={() => { resetForm(); setTypeChosen(false); setSaveError(""); }}>
+        <button type="button" className="btn btn-ghost" onClick={() => { resetForm(); setSaveError(""); }}>
           Clear
         </button>
         {documentActionPlacement(composition) === "toolbar" ? (
@@ -117,7 +143,7 @@ export function NewPermit() {
         ) : null}
       </div>
 
-      {form.kind === "general" && form.id ? (
+      {form.id ? (
         <section className="document-actions" aria-label="Permit document">
           <div className="stop-mark">
             <strong>DRAFT</strong>
@@ -127,7 +153,7 @@ export function NewPermit() {
           {form.permitNumber ? null : <p>Print and export are available after the plant record assigns a permit number.</p>}
         </section>
       ) : null}
-      {documentActionPlacement(composition) === "documents" && form.kind === "general" && form.id ? (
+      {documentActionPlacement(composition) === "documents" && form.id ? (
         <PermitDocumentActions target={draftDocumentTarget(form)} placement="documents" />
       ) : null}
 
@@ -137,15 +163,20 @@ export function NewPermit() {
       <div className="workflow-stage">
         <div className="workflow-main">
           <p className="step-purpose">{STEP_PURPOSE[form.step]}</p>
-          <TypeRecommendationNotice form={form} onUse={(kind) => patch({ kind })} />
-          {form.step === 0 && <ScopeStep form={form} patch={patch} setField={setField} catalog={catalog} />}
+          {form.step === 0 && <ScopeStep form={form} patch={patch} catalog={catalog} />}
           {form.step === 1 && (
             <ChoiceStep
               index="02"
               title="HAZARDS"
               options={HAZARDS}
               selected={form.hazards}
-              onToggle={(value) => patch({ hazards: toggleItem(form.hazards, value) })}
+              onToggle={(value) => {
+                const hazards = toggleItem(form.hazards, value);
+                const previous = evaluateRequirements(form).visibleFields;
+                const nextDraft = { ...form, hazards };
+                const next = evaluateRequirements(nextDraft).visibleFields;
+                patch({ hazards, ...retainHiddenAnswers(form, previous, next) });
+              }}
               otherKey="other"
               otherLabel="Other hazard"
               otherValue={form.fields.otherHazard ?? ""}
@@ -165,8 +196,8 @@ export function NewPermit() {
               onOther={(value) => setField("otherControl", value)}
             />
           )}
-          {form.step === 3 && <DetailStep form={form} setField={setField} />}
-          {form.step === 4 && <ReviewStep form={form} onOpen={(index) => patch({ step: index })} />}
+          {form.step === 3 && <DetailStep form={form} setField={setField} patch={patch} />}
+          {form.step === 4 && <FinalPermitCheck form={form} onOpen={(index) => patch({ step: index })} />}
           {form.step === 5 && (
             <AuthorizationStep form={form} link={link.link} signError={signError} setSignError={setSignError} onOpen={(index) => patch({ step: index })} />
           )}
@@ -176,7 +207,7 @@ export function NewPermit() {
           <div className="context-id mono">
             {form.permitNumber ? form.permitNumber : form.id ? `LOCAL DRAFT ${localDraftLabel(form.id)}` : "UNSAVED"}
           </div>
-          <p>{kindTitle(form.kind)}</p>
+          <p>{title}</p>
           <p>{formatAreaLabel(form.area, form.otherAreaDescription) || "Area not selected"}</p>
           <p className="mono">{form.place || "No equipment tag"}</p>
           <p>
@@ -266,12 +297,11 @@ export function NewPermit() {
         </div>
       </footer>
       </>
-      ) : null}
     </div>
   );
 }
 
-function AreaNote({ form, catalog }: { form: PermitDraft; catalog: AreaCatalog }) {
+function AreaNote({ form, catalog }: { form: PermitDraft; catalog: ReturnType<typeof useAreaCatalog> }) {
   if (catalog.status === "loading") return <p className="field-note">Loading areas.</p>;
   if (catalog.status === "storage-failed") {
     return <p className="field-note">Local permit data is unavailable on this device.</p>;
@@ -288,24 +318,23 @@ function AreaNote({ form, catalog }: { form: PermitDraft; catalog: AreaCatalog }
 function ScopeStep({
   form,
   patch,
-  setField,
   catalog,
 }: {
   form: PermitDraft;
   patch: (partial: Partial<PermitDraft>) => void;
-  setField: (key: string, value: string) => void;
   catalog: ReturnType<typeof useAreaCatalog>;
 }) {
   const areas = catalog.status === "ready" ? catalog.areas : [];
   const selected = areas.some((area) => area.id === form.areaId) ? form.areaId : "";
+  const unresolved = unresolvedActivities(form.activities ?? []);
   return (
     <Section index="01" title="SCOPE">
       <div className="form-grid">
         <div className="form-field">
-          <span>Permit type</span>
-          <div className="readonly-value">{kindTitle(form.kind)}</div>
+          <span>Permit title</span>
+          <div className="readonly-value">{draftDisplayTitle(form)}</div>
         </div>
-          <TouchSelect
+        <TouchSelect
           label="Area"
           value={selected}
           placeholder="Select area"
@@ -371,18 +400,66 @@ function ScopeStep({
           </div>
         </div>
         {form.companyType === "LCY" ? (
-          <div className="form-field">
-            <span>Contractor company</span>
-            <div className="readonly-value">LCY</div>
-          </div>
+          <>
+            <TouchSelect
+              label="Department"
+              value={form.fields.departmentCode ?? ""}
+              placeholder="Select department"
+              options={(getDepartmentsCatalog().length ? getDepartmentsCatalog() : DEFAULT_DEPARTMENTS).map((item) => ({
+                id: item.code,
+                label: item.isPlaceholder ? `${item.name} · UNCONFIRMED` : item.name,
+              }))}
+              onChange={(id) => {
+                const dept = (getDepartmentsCatalog().length ? getDepartmentsCatalog() : DEFAULT_DEPARTMENTS).find((item) => item.code === id);
+                patch({
+                  company: dept ? `LCY - ${dept.name}` : "LCY",
+                  fields: {
+                    ...form.fields,
+                    departmentCode: id,
+                    departmentOther: id === "OTHER" ? form.fields.departmentOther ?? "" : "",
+                  },
+                });
+              }}
+            />
+            {(form.fields.departmentCode ?? "") === "OTHER" ? (
+              <label className="form-field">
+                <span>Specify department</span>
+                <input
+                  type="text"
+                  value={form.fields.departmentOther ?? ""}
+                  onChange={(event) =>
+                    patch({
+                      company: event.target.value.trim() ? `LCY - ${event.target.value.trim()}` : "LCY",
+                      fields: { ...form.fields, departmentOther: event.target.value },
+                    })
+                  }
+                />
+              </label>
+            ) : null}
+          </>
         ) : (
-          <TouchSelect
-            label="Contractor company"
-            value={form.company}
-            placeholder="Select company"
-            options={COMPANIES.map((company) => ({ id: company, label: company }))}
-            onChange={(id) => patch({ company: id })}
-          />
+          <>
+            <TouchSelect
+              label="Contractor company"
+              value={COMPANIES.includes(form.company) ? form.company : ""}
+              placeholder="Select company"
+              options={COMPANIES.map((company) => ({ id: company, label: company }))}
+              onChange={(id) => patch({ company: id, fields: { ...form.fields, contractorManual: "" } })}
+            />
+            <label className="form-field">
+              <span>Or enter contractor manually</span>
+              <input
+                type="text"
+                value={form.fields.contractorManual ?? (COMPANIES.includes(form.company) ? "" : form.company)}
+                onChange={(event) =>
+                  patch({
+                    company: event.target.value,
+                    fields: { ...form.fields, contractorManual: event.target.value },
+                  })
+                }
+              />
+            </label>
+          </>
         )}
         <label className="form-field">
           <span>Requester</span>
@@ -392,6 +469,12 @@ function ScopeStep({
           <span>Craft / permit receiver</span>
           <input type="text" value={form.craft} onChange={(event) => patch({ craft: event.target.value })} />
         </label>
+        {form.names.authorizer ? (
+          <div className="form-field">
+            <span>Permit authorizer</span>
+            <div className="readonly-value">{form.names.authorizer}</div>
+          </div>
+        ) : null}
         <div className="form-pair">
           <label className="form-field">
             <span>Planned start</span>
@@ -403,90 +486,91 @@ function ScopeStep({
           </label>
         </div>
       </div>
-      {form.kind === "general" ? <ExclusionList form={form} setField={setField} /> : null}
-    </Section>
-  );
-}
-
-function ExclusionList({
-  form,
-  setField,
-}: {
-  form: PermitDraft;
-  setField: (key: string, value: string) => void;
-}) {
-  return (
-    <div className="exclusion-block">
-      <div className="subhead">CONFIRM THE WORK DOES NOT INCLUDE</div>
-      <div className="exclusion-list">
-        {GENERAL_EXCLUSIONS.map((item) => {
-          const value = form.fields[item.key] ?? "";
-          return (
-            <div key={item.key} className={value === "included" ? "exclusion binary included" : "exclusion binary"}>
-              <span>{item.label}</span>
-              <div className="kind-switch compact" role="group" aria-label={item.label}>
-                <button
-                  type="button"
-                  className={value === "excluded" ? "on" : ""}
-                  onClick={() => setField(item.key, "excluded")}
-                >
-                  Not included
-                </button>
-                <button
-                  type="button"
-                  className={value === "included" ? "on is-included" : ""}
-                  onClick={() => setField(item.key, "included")}
-                >
-                  Included
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function TypeRecommendationNotice({
-  form,
-  onUse,
-}: {
-  form: PermitDraft;
-  onUse: (kind: PermitKind) => void;
-}) {
-  const items = typeRecommendations(form);
-  if (items.length === 0) return null;
-  return (
-    <div className="recommend">
-      <div className="kicker">TYPE RECOMMENDATION</div>
-      <p>This scope sits outside General Work. The same job can move onto the permit that covers it.</p>
-      {items.map((item) => (
-        <div key={item.kind} className="recommend-row">
-          <div>
-            <strong>{kindTitle(item.kind)}</strong>
-            <div className="recommend-reason">{item.reasons.join(" · ")}</div>
-          </div>
-          <button type="button" className="btn btn-hold" onClick={() => onUse(item.kind)}>
-            Use this type
-          </button>
+      <div className="exclusion-block">
+        <div className="subhead">WORK ACTIVITIES</div>
+        <p className="field-help">Does the work involve any of the following?</p>
+        <div className="choice-grid">
+          {WORK_ACTIVITIES.map((activity) => {
+            const selected = (form.activities ?? []).includes(activity.code);
+            return (
+              <button
+                key={activity.code}
+                type="button"
+                className={selected ? "toggle on" : "toggle"}
+                aria-pressed={selected}
+                onClick={() => patch(applyActivityChange(form, toggleItem(form.activities ?? [], activity.code)))}
+              >
+                <span className="toggle-mark" aria-hidden="true" />
+                <span className="toggle-label">{activity.label}</span>
+                <span className="toggle-state">{selected ? "SELECTED" : "OPEN"}</span>
+              </button>
+            );
+          })}
         </div>
-      ))}
-    </div>
+        {unresolved.length > 0 ? (
+          <p className="field-note">
+            {unresolved.map((item) => item.label).join(" and ")}
+            {" "}
+            {unresolved.length === 1 ? "is" : "are"} recorded for review. Final specialty mapping requires confirmed plant policy.
+          </p>
+        ) : null}
+      </div>
+    </Section>
   );
 }
 
 function DetailStep({
   form,
   setField,
+  patch,
 }: {
   form: PermitDraft;
   setField: (key: string, value: string) => void;
+  patch: (partial: Partial<PermitDraft>) => void;
 }) {
+  const published = visibleFieldDefinitions(form);
+  const legacy = applicableDetailFields(form).filter((item) => {
+    if (item.key === "heightControls") return false; // WaH comes from hazards via published pack
+    if (item.key === "ppe" || item.key === "electricalPpe") return false;
+    return !published.some((field) => field.code.toLowerCase() === item.key.toLowerCase());
+  });
+  const plantStandard = (getPpeCatalog().length ? getPpeCatalog() : [...DEFAULT_PLANT_STANDARD_PPE, ...DEFAULT_ADDITIONAL_PPE])
+    .filter((item) => item.classification === "PLANT_STANDARD");
+  const additional = (getPpeCatalog().length ? getPpeCatalog() : [...DEFAULT_PLANT_STANDARD_PPE, ...DEFAULT_ADDITIONAL_PPE])
+    .filter((item) => item.classification === "ADDITIONAL");
+  const materials = getMaterialsCatalog().length ? getMaterialsCatalog() : DEFAULT_MATERIALS;
+  const extinguishers = getFireExtinguisherCatalog().length ? getFireExtinguisherCatalog() : DEFAULT_FIRE_EXTINGUISHERS;
+
+  const setAnswer = (key: string, value: string) => {
+    const previous = evaluateRequirements(form).visibleFields;
+    const nextDraft = { ...form, fields: { ...form.fields, [key]: value } };
+    const next = evaluateRequirements(nextDraft).visibleFields;
+    const retained = retainHiddenAnswers({ ...form, fields: { ...form.fields, [key]: value } }, previous, next);
+    patch({ fields: retained.fields, retainedModuleState: retained.retainedModuleState });
+  };
+
   return (
     <Section index="04" title="PERMIT DETAILS">
+      {published.length === 0 && legacy.length === 0 ? (
+        <p className="empty tight">No specialty requirements apply yet. Select work activities or hazards that activate modules.</p>
+      ) : null}
+
+      {form.hazards.includes("fall") ? (
+        <p className="field-note">Working at Heights is active from Hazards. Details below — applicability is not asked again here.</p>
+      ) : null}
+
       <div className="form-grid">
-        {detailFields(form.kind).map((item) => (
+        {published.map((item) => (
+          <ConditionalField
+            key={item.code}
+            field={item}
+            form={form}
+            materials={materials}
+            extinguishers={extinguishers}
+            onChange={setAnswer}
+          />
+        ))}
+        {legacy.map((item) => (
           <label key={item.key} className={item.wide ? "form-field span-2" : "form-field"}>
             <span>{item.label}</span>
             {item.wide ? (
@@ -497,7 +581,155 @@ function DetailStep({
           </label>
         ))}
       </div>
+
+      <div className="exclusion-block">
+        <div className="subhead">PLANT STANDARD PPE</div>
+        <p className="field-help">Automatically applied baseline — final approved LCY list is pending Safety confirmation.</p>
+        {plantStandard.length === 0 ? (
+          <p className="empty tight">No approved Plant Standard PPE has been published yet.</p>
+        ) : (
+          <ul className="taglist">
+            {plantStandard.map((item) => (
+              <li key={item.code}>
+                {item.name}
+                {item.isPlaceholder ? " · UNCONFIRMED" : " · AUTO-APPLIED"}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="exclusion-block">
+        <div className="subhead">ADDITIONAL / SPECIALTY PPE</div>
+        <p className="field-help">Available catalog items. Placeholders do not satisfy approved readiness. Confirm selected items below.</p>
+        <div className="choice-grid">
+          {additional.map((item) => {
+            const selected = multiSelectValues(form.fields.selectedPpe).includes(item.code);
+            return (
+              <button
+                key={item.code}
+                type="button"
+                className={selected ? "toggle on" : "toggle"}
+                aria-pressed={selected}
+                onClick={() => setField("selectedPpe", toggleMultiSelect(form.fields.selectedPpe, item.code))}
+              >
+                <span className="toggle-mark" aria-hidden="true" />
+                <span className="toggle-label">{item.name}</span>
+                <span className="toggle-state">
+                  {item.isPlaceholder ? "UNCONFIRMED" : selected ? "SELECTED" : "AVAILABLE"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <label className="form-field">
+          <span>Confirmed PPE notes (required until Plant Standard PPE is approved)</span>
+          <input type="text" value={form.fields.ppe ?? ""} onChange={(event) => setField("ppe", event.target.value)} />
+        </label>
+      </div>
     </Section>
+  );
+}
+
+function ConditionalField({
+  field,
+  form,
+  materials,
+  extinguishers,
+  onChange,
+}: {
+  field: PublishedFieldDefinition;
+  form: PermitDraft;
+  materials: typeof DEFAULT_MATERIALS;
+  extinguishers: typeof DEFAULT_FIRE_EXTINGUISHERS;
+  onChange: (key: string, value: string) => void;
+}) {
+  const value = form.fields[field.code] ?? "";
+  if (field.fieldType === "YES_NO") {
+    return (
+      <YesNoControl
+        label={field.label}
+        value={value}
+        required={field.required}
+        onChange={(next) => onChange(field.code, next)}
+        help={field.isPlaceholder ? "DEVELOPMENT PLACEHOLDER — does not satisfy production readiness." : undefined}
+      />
+    );
+  }
+  if (field.fieldType === "SINGLE_SELECT" || field.fieldType === "CATALOG_PICKER") {
+    const choices =
+      field.code === "FIRE_EXTINGUISHER_TYPE"
+        ? extinguishers.map((item) => ({ code: item.code, label: item.name, isPlaceholder: item.isPlaceholder }))
+        : field.choices;
+    return (
+      <div className="form-field span-2">
+        <span>
+          {field.label}
+          {field.required ? " *" : ""}
+          {field.isPlaceholder ? " · DEVELOPMENT PLACEHOLDER" : ""}
+        </span>
+        <div className="choice-grid compact">
+          {choices.map((choice) => (
+            <button
+              key={choice.code}
+              type="button"
+              className={value === choice.code ? "toggle on" : "toggle"}
+              aria-pressed={value === choice.code}
+              onClick={() => onChange(field.code, choice.code)}
+            >
+              <span className="toggle-mark" aria-hidden="true" />
+              <span className="toggle-label">{choice.label}</span>
+              <span className="toggle-state">{choice.isPlaceholder ? "PLACEHOLDER" : value === choice.code ? "SELECTED" : "OPEN"}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (field.fieldType === "MULTI_SELECT" || field.fieldType === "CHECKBOX") {
+    const options =
+      field.code === "MATERIALS"
+        ? materials.map((item) => ({ code: item.code, label: item.name, isPlaceholder: item.isPlaceholder }))
+        : field.code === "WAH_ADDITIONAL_PPE"
+          ? DEFAULT_ADDITIONAL_PPE.map((item) => ({ code: item.code, label: item.name, isPlaceholder: item.isPlaceholder }))
+          : field.code === "WAH_CONTROLS"
+            ? CONTROLS.map((code) => ({ code, label: catalogLabel(code), isPlaceholder: false }))
+            : field.choices;
+    const selected = multiSelectValues(value);
+    return (
+      <div className="form-field span-2">
+        <span>{field.label}{field.required ? " *" : ""}</span>
+        <div className="choice-grid compact">
+          {options.map((choice) => (
+            <button
+              key={choice.code}
+              type="button"
+              className={selected.includes(choice.code) ? "toggle on" : "toggle"}
+              aria-pressed={selected.includes(choice.code)}
+              onClick={() => onChange(field.code, toggleMultiSelect(value, choice.code))}
+            >
+              <span className="toggle-mark" aria-hidden="true" />
+              <span className="toggle-label">{choice.label}</span>
+              <span className="toggle-state">{choice.isPlaceholder ? "UNCONFIRMED" : selected.includes(choice.code) ? "SELECTED" : "AVAILABLE"}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (field.fieldType === "MULTILINE_TEXT") {
+    return (
+      <label className="form-field span-2">
+        <span>{field.label}{field.required ? " *" : ""}</span>
+        <textarea value={value} onChange={(event) => onChange(field.code, event.target.value)} />
+      </label>
+    );
+  }
+  return (
+    <label className="form-field">
+      <span>{field.label}{field.required ? " *" : ""}</span>
+      <input type="text" value={value} onChange={(event) => onChange(field.code, event.target.value)} />
+    </label>
   );
 }
 
@@ -549,40 +781,14 @@ function ChoiceStep({
   );
 }
 
-function TypeChooser({ onSelect }: { onSelect: (kind: PermitKind) => void }) {
-  return (
-    <div className="type-select">
-      <div className="kicker">NEW PERMIT</div>
-      <h1>Select Permit Type</h1>
-      <div className="type-choices">
-        {PERMIT_TYPES.map((type) => (
-          <button key={type.id} type="button" onClick={() => onSelect(type.id)}>
-            <strong>{type.title}</strong>
-            <span>{TYPE_SUMMARY[type.id]}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 const STEP_PURPOSE = [
   "What work is being performed and where?",
   "What can harm people, equipment or the plant?",
   "How are those hazards controlled?",
   "What additional permit-specific requirements apply?",
-  "Is the permit complete and accurate?",
+  "Final Permit Check — correct blockers, then authorize.",
   "Who must approve or accept the permit before work begins?",
 ];
-
-const TYPE_SUMMARY: Record<PermitKind, string> = {
-  general: "Routine and non-intrusive work",
-  "hot-work": "Welding, cutting, grinding and other ignition-producing work",
-  "confined-space": "Entry into a configured confined space",
-  "opening-blinding": "Process opening, line breaking, blinding and related work",
-  excavation: "Excavation and ground-disturbance work",
-  "live-electrical": "Work involving energized electrical systems",
-};
 
 function reviewStepFor(gap: string): number {
   if (gap === "At least one hazard") return 1;
@@ -596,88 +802,135 @@ function openReadinessIssue(onOpen: (step: number) => void, issue: { step: numbe
   if (issue.targetField === "specify-area") focusSpecifyAreaField();
 }
 
-function ReviewStep({ form, onOpen }: { form: PermitDraft; onOpen: (step: number) => void }) {
-  const details = detailFields(form.kind).filter((item) => (form.fields[item.key] ?? "").trim());
-  const gaps = preparationGaps(form);
+function FinalPermitCheck({ form, onOpen }: { form: PermitDraft; onOpen: (step: number) => void }) {
   const issues = readinessFromDraft(form);
-  const first = gaps[0];
+  const evaluation = evaluateRequirements(form);
+  const specialty = visibleFieldDefinitions(form).filter((item) => (form.fields[item.code] ?? "").trim());
+  const gaps = preparationGaps(form);
+  const ready = gaps.length === 0 && issues.every((item) => item.status === "COMPLETE")
+    && !evaluation.readinessBlockers.some((item) => item.startsWith("Field:"));
+  const activities = WORK_ACTIVITIES.filter((item) => (form.activities ?? []).includes(item.code));
+
+  const fieldBlockers = evaluation.readinessBlockers
+    .filter((item) => item.startsWith("Field:"))
+    .map((item) => {
+      const code = item.slice("Field:".length);
+      const field = visibleFieldDefinitions(form).find((row) => row.code === code);
+      return {
+        code: item,
+        label: field?.label ?? code,
+        status: "REQUIRED" as const,
+        step: 3,
+        targetField: code,
+      };
+    });
+
   return (
     <div className="review-grid">
-      <section className="readiness" aria-label="Review status">
+      <section className="readiness" aria-label="Final Permit Check">
+        <div className="subhead">FINAL PERMIT CHECK</div>
         {issues.map((issue) => (
-          <button key={issue.code} type="button" className={`readiness-row${issue.status === "COMPLETE" ? " is-complete" : ""}`} onClick={() => openReadinessIssue(onOpen, issue)}>
+          <button
+            key={issue.code}
+            type="button"
+            className={`readiness-row${issue.status === "COMPLETE" ? " is-complete" : ""}`}
+            onClick={() => openReadinessIssue(onOpen, issue)}
+          >
             <span>{issue.label}</span>
-            <strong>{issue.status === "REQUIRED" ? "REQUIRED" : "COMPLETE"}</strong>
+            <strong>{issue.status === "REQUIRED" ? "REQUIRED ›" : "COMPLETE"}</strong>
           </button>
         ))}
-        <p><span>People</span><strong>{form.requester.trim() && form.craft.trim() ? "COMPLETE" : "REQUIRED"}</strong></p>
-        <p><span>Authorization Readiness</span><strong>{gaps.length === 0 ? "COMPLETE" : "PENDING"}</strong></p>
-        {first ? (
-          <div className="readiness-action">
-            <p>{first}</p>
-            <button type="button" className="btn" onClick={() => onOpen(reviewStepFor(first))}>Review {first}</button>
+        {fieldBlockers.map((issue) => (
+          <button
+            key={issue.code}
+            type="button"
+            className="readiness-row"
+            onClick={() => openReadinessIssue(onOpen, issue)}
+          >
+            <span>{issue.label}</span>
+            <strong>REQUIRED ›</strong>
+          </button>
+        ))}
+        <button
+          type="button"
+          className={`readiness-row${form.requester.trim() && form.craft.trim() ? " is-complete" : ""}`}
+          onClick={() => onOpen(0)}
+        >
+          <span>Personnel</span>
+          <strong>{form.requester.trim() && form.craft.trim() ? "COMPLETE" : "REQUIRED ›"}</strong>
+        </button>
+        {ready ? (
+          <div className="readiness-action ready-banner">
+            <p>READY TO AUTHORIZE</p>
+            <button type="button" className="btn btn-next" onClick={() => onOpen(5)}>
+              AUTHORIZE &amp; ISSUE PERMIT
+            </button>
           </div>
-        ) : null}
+        ) : (
+          <p className="field-note">Complete required items. Selecting a row opens the editor. Use Save &amp; Return after corrections.</p>
+        )}
       </section>
-      <Section index="01" title="SCOPE">
+
+      <Section index="01" title="WORK INFORMATION">
         <div className="field-grid">
-          <Field label="Permit type" value={kindTitle(form.kind)} />
+          <Field label="Permit title" value={draftDisplayTitle(form)} />
           <Field label="Area" value={formatAreaLabel(form.area, form.otherAreaDescription) || "—"} />
           <Field label="Equipment / tag" value={form.place} mono />
           <Field label="Work order" value={form.workOrder} mono />
-          <Field label="Describe the work" value={form.description} wide />
-          <Field label="Company type" value={form.companyType} />
-          <Field label="Company" value={form.company} />
-          <Field label="Requester" value={form.requester} />
-          <Field label="Craft / permit receiver" value={form.craft} />
-          <Field label="Planned start" value={form.plannedStart} mono />
-          <Field label="Planned expiration" value={form.plannedEnd} mono />
-          {form.kind === "general"
-            ? GENERAL_EXCLUSIONS.map((item) => (
-                <Field
-                  key={item.key}
-                  label={item.label}
-                  value={form.fields[item.key] === "included" ? "Included" : form.fields[item.key] === "excluded" ? "Not included" : ""}
-                />
-              ))
-            : null}
+          <Field label="Work description" value={form.description} wide />
+          <Field label="Company" value={form.companyType === "LCY" ? form.company || "LCY" : form.company} />
+          <Field
+            label="Work activities"
+            value={activities.length > 0 ? activities.map((item) => item.label).join(", ") : "None selected"}
+            wide
+          />
         </div>
       </Section>
-      <Section index="02" title="HAZARDS">
-        {form.hazards.length === 0 ? (
-          <p className="empty tight">No hazards selected.</p>
-        ) : (
-          <ul className="taglist hazard">
-            {form.hazards.map((item) => (
-              <li key={item}>{item === "other" && form.fields.otherHazard ? form.fields.otherHazard : catalogLabel(item)}</li>
-            ))}
-          </ul>
-        )}
+
+      <Section index="02" title="HAZARDS & CONTROLS">
+        <div className="field-grid">
+          <Field
+            label="Hazards"
+            value={form.hazards.length ? form.hazards.map((item) => catalogLabel(item)).join(", ") : "—"}
+            wide
+          />
+          <Field
+            label="Controls"
+            value={form.controls.length ? form.controls.map((item) => catalogLabel(item)).join(", ") : "—"}
+            wide
+          />
+          <Field label="PPE" value={form.fields.ppe || form.fields.selectedPpe || "—"} wide />
+        </div>
       </Section>
-      <Section index="03" title="CONTROLS">
-        {form.controls.length === 0 ? (
-          <p className="empty tight">No controls selected.</p>
-        ) : (
-          <ul className="taglist">
-            {form.controls.map((item) => (
-              <li key={item}>
-                {item === "other controls" && form.fields.otherControl ? form.fields.otherControl : catalogLabel(item)}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
-      <Section index="04" title="PERMIT DETAILS">
-        {details.length === 0 ? (
-          <p className="empty tight">No detail fields entered.</p>
+
+      <Section index="03" title="SPECIALTY REQUIREMENTS">
+        {specialty.length === 0 ? (
+          <p className="empty tight">No specialty modules currently applicable.</p>
         ) : (
           <div className="field-grid">
-            {details.map((item) => (
-              <Field key={item.key} label={item.label} value={form.fields[item.key] ?? ""} wide={item.wide} />
+            {specialty.map((item) => (
+              <Field key={item.code} label={item.label} value={form.fields[item.code] ?? ""} wide />
             ))}
           </div>
         )}
       </Section>
+
+      <Section index="04" title="PERSONNEL">
+        <div className="field-grid">
+          <Field label="Permit authorizer" value={form.names.authorizer || "—"} />
+          <Field label="Requester" value={form.requester || "—"} />
+          <Field label="Permit receiver / craft" value={form.craft || "—"} />
+          <Field label="Shift supervisor" value={form.names.shiftSupervisor || "—"} />
+          <Field label="Supervisor on duty" value={form.names.supervisorOnDuty || "—"} />
+          <Field label="Equipment owner" value={form.names.equipmentOwner || "—"} />
+        </div>
+      </Section>
+
+      <div className="readiness-action">
+        <button type="button" className="btn btn-save" onClick={() => onOpen(3)}>
+          SAVE &amp; RETURN TO PERMIT DETAILS
+        </button>
+      </div>
     </div>
   );
 }

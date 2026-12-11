@@ -35,6 +35,7 @@ describe("area picker", () => {
     expect(css).not.toMatch(/\.picker-sheet \{ display: none/);
     expect(permit).toContain('label="Area"');
     expect(permit).toContain("searchable={areas.length >= PICKER_SEARCH_MINIMUM}");
+    expect(permit).toContain('label="Department"');
     expect(permit).toContain('label="Contractor company"');
     expect(picker).toContain("visualViewport");
     expect(picker).toContain("pickerViewportFrame");

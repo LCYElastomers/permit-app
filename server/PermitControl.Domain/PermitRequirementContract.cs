@@ -31,47 +31,17 @@ public sealed record PermitRequirementResult(
     IReadOnlyList<string> ReadinessBlockers);
 
 /// <summary>
-/// Phase 1 foundation evaluator. Classification set + title are authoritative here.
-/// Module/field/PPE rule expansion remains delegated to existing composition helpers
-/// until Phase 2–3 wire published permit_rules. Placeholders never auto-satisfy readiness.
+/// Shared requirement evaluator. Classification + published form rules (Phase 3).
+/// Placeholders never auto-satisfy readiness.
 /// </summary>
 public static class PermitRequirementContract
 {
     public static PermitRequirementResult Evaluate(
         PermitRequirementInput input,
-        IReadOnlyList<ClassificationDefinition>? classificationCatalog = null)
-    {
-        var selected = input.SelectedClassifications.Count > 0
-            ? input.SelectedClassifications
-            : [PermitType.GENERAL_WORK];
-        var classifications = PermitClassificationModel.Resolve(selected, classificationCatalog);
-        var modules = UnionModules(classifications.Applicable.Select(item => item.Code));
-        var title = PermitClassificationModel.DisplayTitle(classifications, classificationCatalog);
-        var blockers = new List<string>();
-        if (input.Hazards.Count < 1) blockers.Add("Hazards");
-        if (input.Controls.Count < 1) blockers.Add("Controls");
-        if (input.SelectedPpe.Count < 1) blockers.Add("PPE");
-
-        return new PermitRequirementResult(
-            Classifications: classifications,
-            DisplayTitle: title,
-            RequiredModules: modules,
-            RequiredFields: [],
-            VisibleFields: [],
-            RequiredControls: [],
-            MandatoryPpe: [],
-            RequiredQualifications: SpecialtyRequirements.Missing(
-                classifications.Primary,
-                modules,
-                []),
-            RequiredSignOffRoles:
-            [
-                nameof(AppRole.CRAFT_RECEIVER),
-                PlantWorkflow.EquipmentOwnerRole,
-                nameof(AppRole.PERMIT_AUTHORIZER),
-            ],
-            ReadinessBlockers: blockers);
-    }
+        IReadOnlyList<ClassificationDefinition>? classificationCatalog = null,
+        PublishedFormPack? formPack = null,
+        IReadOnlyList<FormCatalogItem>? ppeCatalog = null) =>
+        ConditionalFormEngine.Evaluate(input, formPack, classificationCatalog, ppeCatalog);
 
     public static IReadOnlyList<PermitModuleKind> UnionModules(IEnumerable<PermitType> classifications)
     {

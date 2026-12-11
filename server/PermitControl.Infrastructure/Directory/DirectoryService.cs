@@ -3,11 +3,12 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using PermitControl.Application;
 using PermitControl.Domain;
+using PermitControl.Infrastructure.Catalog;
 using PermitControl.Infrastructure.Persistence;
 
 namespace PermitControl.Infrastructure.Identity;
 
-public sealed class DirectoryService(PermitDbContext database) : IPlantDirectory
+public sealed class DirectoryService(PermitDbContext database, PublishedFormPackService formPacks) : IPlantDirectory
 {
     private readonly IPinHasher hasher = Argon2PinHasher.Interactive;
 
@@ -362,9 +363,61 @@ public sealed class DirectoryService(PermitDbContext database) : IPlantDirectory
         return users.Select(item => new EligibleAssignee(item.Id, item.DisplayName, item.JobTitle, parsed.ToString(), "CURRENT")).ToArray();
     }
 
-    public Task<string?> IssueAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken) =>
-        PlantAsync(token, permitId, (actor, permit, hazards, controls, ppe, modules, approvals, participants, qualified, atmosphereReady) =>
-            PlantWorkflow.Issue(permit, actor.User, actor.Credential, actor.Roles, approvals, modules, qualified, permit.Area?.Name, hazards, controls, ppe, atmosphereReady, pin, revision, Now(), hasher, deviceId), cancellationToken);
+    public async Task<string?> IssueAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken)
+    {
+        var blockers = await RequirementBlockersAsync(permitId, cancellationToken);
+        return await PlantAsync(token, permitId, (actor, permit, hazards, controls, ppe, modules, approvals, participants, qualified, atmosphereReady) =>
+            PlantWorkflow.Issue(permit, actor.User, actor.Credential, actor.Roles, approvals, modules, qualified, permit.Area?.Name, hazards, controls, ppe, atmosphereReady, pin, revision, Now(), hasher, deviceId, blockers), cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<string>> RequirementBlockersAsync(Guid permitId, CancellationToken cancellationToken)
+    {
+        var hazards = await database.PermitHazards.AsNoTracking()
+            .Where(item => item.PermitId == permitId)
+            .Select(item => item.Label)
+            .ToListAsync(cancellationToken);
+        var controls = await database.PermitControls.AsNoTracking()
+            .Where(item => item.PermitId == permitId)
+            .Select(item => item.Label)
+            .ToListAsync(cancellationToken);
+        var ppe = await database.PermitPpe.AsNoTracking()
+            .Where(item => item.PermitId == permitId)
+            .Select(item => item.Label)
+            .ToListAsync(cancellationToken);
+        var classifications = await database.PermitClassifications.AsNoTracking()
+            .Where(item => item.PermitId == permitId)
+            .OrderByDescending(item => item.PermitRevision)
+            .ThenBy(item => item.DisplayOrder)
+            .ToListAsync(cancellationToken);
+        var latestRevision = classifications.FirstOrDefault()?.PermitRevision;
+        var selected = latestRevision is null
+            ? Array.Empty<PermitType>()
+            : classifications.Where(item => item.PermitRevision == latestRevision)
+                .Select(item => Enum.TryParse<PermitType>(item.ClassificationCode, out var code) ? code : PermitType.GENERAL_WORK)
+                .Distinct()
+                .ToArray();
+        var facts = await database.PermitModuleFacts.AsNoTracking()
+            .Where(item => item.PermitId == permitId)
+            .ToListAsync(cancellationToken);
+        var answers = facts
+            .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.OrderByDescending(item => item.Id).First().Value, StringComparer.OrdinalIgnoreCase);
+        var pack = await formPacks.GetPublishedAsync(cancellationToken);
+        var ppeCatalog = await formPacks.GetPpeAsync(cancellationToken);
+        var result = PermitRequirementContract.Evaluate(
+            new PermitRequirementInput(
+                Activities: [],
+                Hazards: hazards,
+                Controls: controls,
+                SelectedPpe: ppe,
+                Answers: answers,
+                SelectedClassifications: selected.Length > 0 ? selected : [PermitType.GENERAL_WORK],
+                FormConfigurationVersion: pack.ConfigurationVersion,
+                ClassificationCatalogVersion: 1),
+            formPack: pack,
+            ppeCatalog: ppeCatalog);
+        return result.ReadinessBlockers;
+    }
 
     public async Task<string?> AssignEquipmentOwnerAsync(string? token, Guid permitId, Guid assigneeId, CancellationToken cancellationToken)
     {

@@ -34,6 +34,7 @@ import {
   statusLabel,
   titleCase,
 } from "../workflow";
+import { classificationsFromActivities } from "../services/workActivities";
 
 interface PermitStoreValue {
   permits: Permit[];
@@ -135,6 +136,7 @@ function permitFromDraft(draft: PermitDraft, id: string, time: string): Permit {
   return {
     id,
     kind: draft.kind,
+    classifications: classificationsFromActivities(draft.activities ?? []).applicable.map((item) => item.code),
     status: "active",
     sample: true,
     authority: "sample",

@@ -30,6 +30,10 @@ public sealed class CatalogConfigurationTests
     {
         Assert.Equal("field-type-invalid", CatalogRules.FieldType("SCRIPT"));
         Assert.Null(CatalogRules.FieldType("SINGLE_SELECT"));
+        Assert.Null(CatalogRules.FieldType("CHECKBOX"));
+        Assert.Null(CatalogRules.FieldType("CATALOG_PICKER"));
+        Assert.Null(CatalogRules.FieldType("PERSON_PICKER"));
+        Assert.Null(CatalogRules.FieldType("YES_NO"));
         Assert.Equal("executable-content-rejected", CatalogRules.Label("<script>alert(1)</script>"));
         Assert.Equal("executable-content-rejected", CatalogRules.Rule("REQUIRE_MODULE", "FIELD_X", "YES; drop table", "HOT_WORK"));
         Assert.Null(CatalogRules.Rule("REQUIRE_MODULE", "FIELD_X", "YES", "HOT_WORK"));

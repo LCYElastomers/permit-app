@@ -8,6 +8,11 @@ import {
   type ClassificationAssignmentView,
   type ClassificationCode,
 } from "./permitClassification";
+import {
+  classificationsFromActivities,
+  draftPrimaryKind,
+  normalizeActivities,
+} from "./workActivities";
 
 export const WORKING_STATE_VERSION = 3;
 
@@ -155,7 +160,7 @@ export function generalWorkSaveRequest(
     companyName: draft.company ?? "",
     requester: draft.requester ?? "",
     craft: draft.craft ?? "",
-    permitType: serverPermitType(draft.kind),
+    permitType: serverPermitType(draftPrimaryKind(draft)),
     plannedStart: text(draft.plannedStart) ? text(draft.plannedStart) : null,
     expiresAt: text(draft.plannedEnd) ? text(draft.plannedEnd) : null,
     workingState: preservedWorkingState(draft),
@@ -174,19 +179,22 @@ export function correctionSaveRequest(
 }
 
 function classificationSetForDraft(draft: PermitDraft) {
+  const activities = normalizeActivities(draft.activities ?? []);
+  if (activities.length > 0) return classificationsFromActivities(activities);
+  // Legacy drafts / templates may only have kind until activities are recorded.
   const code = serverPermitType(draft.kind);
-  const selected = isClassificationCode(code) ? [code] : (["GENERAL_WORK"] as ClassificationCode[]);
-  return resolveClassifications(selected);
+  return resolveClassifications(isClassificationCode(code) ? [code] : ["GENERAL_WORK"]);
 }
 
 function preservedWorkingState(draft: PermitDraft): PermitWorkingState {
   const set = classificationSetForDraft(draft);
   const primary = compatibilityPermitType(set);
+  const activities = normalizeActivities(draft.activities ?? []);
   const next: PermitWorkingState = {
     version: 3,
     primaryClassification: primary,
     classifications: set.applicable,
-    activities: [],
+    activities,
     workflowStep: draft.step,
     otherAreaDescription: draft.otherAreaDescription ?? "",
     configurationVersion: null,
@@ -199,7 +207,7 @@ function preservedWorkingState(draft: PermitDraft): PermitWorkingState {
       names: draft.names,
       signatures: draft.signatures,
     },
-    retainedModuleState: {},
+    retainedModuleState: draft.retainedModuleState ?? {},
   };
   const original = draft.sourceWorkingState as AnyPermitWorkingState | undefined;
   if (!original || original.version === 2 || original.version === 3) {
@@ -214,15 +222,12 @@ function preservedWorkingState(draft: PermitDraft): PermitWorkingState {
     const priorAnswers = prior && "answers" in prior && prior.answers && typeof prior.answers === "object"
       ? stringRecord(prior.answers)
       : {};
-    const priorActivities = prior && "activities" in prior && Array.isArray(prior.activities)
-      ? prior.activities.filter((item): item is string => typeof item === "string")
-      : [];
     return {
       ...(prior ?? {}),
       ...next,
-      activities: priorActivities,
+      activities,
       answers: { ...priorAnswers, ...next.answers },
-      retainedModuleState: { ...priorRetained, ...next.retainedModuleState },
+      retainedModuleState: { ...priorRetained, ...(draft.retainedModuleState ?? {}) },
       moduleState: {
         ...(priorModule ?? {}),
         hazards: next.moduleState.hazards,
@@ -367,12 +372,30 @@ export function classificationsFromWorkingState(state: AnyPermitWorkingState): C
   return fromLegacyPermitType("GENERAL_WORK").applicable;
 }
 
+function retainedFromWorkingState(state: AnyPermitWorkingState): Record<string, Record<string, string>> {
+  if (state.version !== 3 || !state.retainedModuleState || typeof state.retainedModuleState !== "object") return {};
+  const retained: Record<string, Record<string, string>> = {};
+  for (const [key, value] of Object.entries(state.retainedModuleState)) {
+    const bag = stringRecord(value);
+    if (Object.keys(bag).length > 0) retained[key] = bag;
+  }
+  return retained;
+}
+
+function activitiesFromWorkingState(state: AnyPermitWorkingState): string[] {
+  if (state.version === 3 && Array.isArray(state.activities)) return normalizeActivities(state.activities);
+  return [];
+}
+
 export function permitDraftFromRecord(record: StoredDraft): PermitDraft {
   const state = restoredModuleState(record.workingState);
+  const activities = activitiesFromWorkingState(record.workingState);
+  const kind = activities.length > 0 ? draftPrimaryKind({ activities }) : state.kind;
   return {
     id: record.id,
     code: "LOCAL DRAFT",
-    kind: state.kind,
+    kind,
+    activities,
     step: state.step,
     area: record.areaName,
     areaId: record.areaId ?? "",
@@ -391,6 +414,7 @@ export function permitDraftFromRecord(record: StoredDraft): PermitDraft {
     fields: state.fields,
     names: state.names,
     signatures: state.signatures,
+    retainedModuleState: retainedFromWorkingState(record.workingState),
     updated: record.updatedAt,
     permitNumber: record.permitNumber,
     outboxStatus: record.outboxStatus,

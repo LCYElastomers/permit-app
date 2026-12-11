@@ -1,15 +1,45 @@
 import { useMemo } from "react";
 import { usePermits } from "../state/PermitStore";
-import { PERMIT_TYPES } from "../permitTypes";
 import { bySort } from "../services/navigationContext";
+import {
+  DEFAULT_ARCHIVE_MATCH,
+  DEFAULT_CLASSIFICATION_CATALOG,
+  fromLegacyPermitType,
+  isClassificationCode,
+  matchesArchiveFilter,
+  type ClassificationCode,
+  type ClassificationMatchMode,
+} from "../services/permitClassification";
+import { kindFromServerPermitType } from "../services/generalWorkDraft";
 import { kindShort } from "../workflow";
 import { ScreenHead, StateMark } from "../components/ui";
+import type { Permit } from "../types";
+
+function heldClassifications(permit: Permit): ClassificationCode[] {
+  if (permit.classifications?.length) {
+    return permit.classifications.filter(isClassificationCode);
+  }
+  return fromLegacyPermitType(
+    permit.kind === "hot-work"
+      ? "HOT_WORK"
+      : permit.kind === "confined-space"
+        ? "CONFINED_SPACE"
+        : permit.kind === "opening-blinding"
+          ? "OPENING_BLINDING"
+          : permit.kind === "excavation"
+            ? "EXCAVATION"
+            : permit.kind === "live-electrical"
+              ? "LIVE_ELECTRICAL"
+              : "GENERAL_WORK",
+  ).applicable.map((item) => item.code);
+}
 
 export function ArchiveScreen() {
   const { permits, openPermit, listMemory, patchListMemory } = usePermits();
   const memory = listMemory("archive");
   const query = memory.query;
-  const type = memory.kind;
+  const classifications = memory.classifications ?? [];
+  const matchMode: ClassificationMatchMode = memory.classificationMatch ?? DEFAULT_ARCHIVE_MATCH;
   const area = memory.area;
   const year = memory.year;
   const status = memory.status;
@@ -27,7 +57,9 @@ export function ArchiveScreen() {
 
   const filtered = archived
     .filter((permit) => {
-      if (type && permit.kind !== type) return false;
+      if (!matchesArchiveFilter(heldClassifications(permit), classifications.filter(isClassificationCode), matchMode)) {
+        return false;
+      }
       if (area && permit.area !== area) return false;
       if (year && String(permit.year) !== year) return false;
       if (status && permit.status !== status) return false;
@@ -43,6 +75,7 @@ export function ArchiveScreen() {
         permit.jobDescription,
         permit.company,
         permit.area,
+        ...heldClassifications(permit),
       ]
         .join(" ")
         .toLowerCase();
@@ -50,6 +83,13 @@ export function ArchiveScreen() {
     })
     .slice()
     .sort((a, b) => bySort(memory.sort, a, b));
+
+  const toggleClassification = (code: ClassificationCode) => {
+    const next = classifications.includes(code)
+      ? classifications.filter((item) => item !== code)
+      : [...classifications, code];
+    patchListMemory("archive", { classifications: next, kind: "" });
+  };
 
   return (
     <div className="screen fill">
@@ -64,16 +104,35 @@ export function ArchiveScreen() {
           />
         </label>
         <label className="filter">
-          <span>Permit Type</span>
-          <select value={type} onChange={(event) => patchListMemory("archive", { kind: event.target.value })}>
-            <option value="">All</option>
-            {PERMIT_TYPES.map((type) => (
-              <option key={type.id} value={type.id}>
-                {type.title}
-              </option>
-            ))}
+          <span>Match mode</span>
+          <select
+            value={matchMode}
+            onChange={(event) => patchListMemory("archive", { classificationMatch: event.target.value as ClassificationMatchMode })}
+          >
+            <option value="MATCH_ANY">Match any classification</option>
+            <option value="MATCH_ALL">Match all classifications</option>
           </select>
         </label>
+        <div className="filter classification-filter">
+          <span>Classifications</span>
+          <div className="choice-grid compact">
+            {DEFAULT_CLASSIFICATION_CATALOG.filter((item) => item.enabled).map((item) => {
+              const selected = classifications.includes(item.code);
+              return (
+                <button
+                  key={item.code}
+                  type="button"
+                  className={selected ? "toggle on" : "toggle"}
+                  aria-pressed={selected}
+                  onClick={() => toggleClassification(item.code)}
+                >
+                  <span className="toggle-mark" aria-hidden="true" />
+                  <span className="toggle-label">{item.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <label className="filter">
           <span>Area</span>
           <select value={area} onChange={(event) => patchListMemory("archive", { area: event.target.value })}>
@@ -149,17 +208,16 @@ export function ArchiveScreen() {
                   }}
                 >
                   <td className="mono">{permit.id}</td>
-                  <td>{kindShort(permit.kind)}</td>
+                  <td>{archiveTypeLabel(permit)}</td>
                   <td>
                     {permit.area}
-                    <span className="muted"> / </span>
-                    <span className="mono">{permit.equipment || permit.location}</span>
+                    <div className="mono muted">{permit.equipment || permit.location}</div>
                   </td>
                   <td className="mono">{permit.workOrder}</td>
-                  <td className="clip">{permit.work}</td>
+                  <td>{permit.work || permit.jobDescription}</td>
                   <td>{permit.company}</td>
-                  <td className="mono">{permit.issued}</td>
-                  <td className="mono">{permit.closed}</td>
+                  <td>{permit.issued}</td>
+                  <td>{permit.closed}</td>
                   <td>
                     <StateMark status={permit.status} />
                   </td>
@@ -173,6 +231,12 @@ export function ArchiveScreen() {
   );
 }
 
+function archiveTypeLabel(permit: Permit): string {
+  const held = heldClassifications(permit);
+  if (held.length <= 1) return kindShort(permit.kind);
+  return held.map((code) => kindShort(kindFromServerPermitType(code))).join(" / ");
+}
+
 function unique(values: string[]): string[] {
-  return [...new Set(values)].sort((a, b) => a.localeCompare(b));
+  return [...new Set(values.filter(Boolean))];
 }

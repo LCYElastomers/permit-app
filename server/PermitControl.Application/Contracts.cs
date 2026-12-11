@@ -53,6 +53,10 @@ public sealed record SyncPushEvent(
     Guid? DeviceId,
     GeneralWorkPermitSync? Permit);
 
+public sealed record ClassificationSyncRow(string? Code, int DisplayOrder);
+
+public sealed record ModuleFactSyncRow(string? Module, string? Name, string? Value);
+
 public sealed record GeneralWorkPermitSync(
     string? PermitType,
     Guid? AreaId,
@@ -75,7 +79,11 @@ public sealed record GeneralWorkPermitSync(
     string? MaterialInService,
     string? Coordination,
     string? HeightControls,
-    IReadOnlyDictionary<string, string>? Exclusions);
+    IReadOnlyDictionary<string, string>? Exclusions,
+    IReadOnlyList<ClassificationSyncRow>? Classifications = null,
+    IReadOnlyList<string>? Activities = null,
+    string? OtherAreaDescription = null,
+    IReadOnlyList<ModuleFactSyncRow>? ModuleFacts = null);
 
 public sealed record SyncPushResponse(IReadOnlyList<SyncAcknowledgement> Acknowledgements);
 

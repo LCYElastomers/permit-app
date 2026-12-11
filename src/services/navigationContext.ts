@@ -10,6 +10,9 @@ export interface ListMemory {
   query: string;
   area: string;
   kind: string;
+  /** Archive classification codes (MATCH_ANY / MATCH_ALL). */
+  classifications: string[];
+  classificationMatch: "MATCH_ANY" | "MATCH_ALL";
   company: string;
   year: string;
   status: string;
@@ -34,7 +37,18 @@ export interface BackPresentation {
 }
 
 export function blankMemory(sort = ""): ListMemory {
-  return { query: "", area: "", kind: "", company: "", year: "", status: "", sort, scroll: 0 };
+  return {
+    query: "",
+    area: "",
+    kind: "",
+    classifications: [],
+    classificationMatch: "MATCH_ANY",
+    company: "",
+    year: "",
+    status: "",
+    sort,
+    scroll: 0,
+  };
 }
 
 export function defaultSort(key: string): string {

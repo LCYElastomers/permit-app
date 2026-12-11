@@ -188,6 +188,18 @@ public sealed class GeneralWorkSync(PermitDbContext database) : IGeneralWorkSync
             database.PermitHazards.RemoveRange(hazards);
             database.PermitControls.RemoveRange(controls);
             database.PermitPpe.RemoveRange(ppe);
+            if (plan.ReplaceModules)
+            {
+                var existingModules = await database.PermitModules.Where(item => item.PermitId == permit.Id).ToListAsync(cancellationToken);
+                database.PermitModules.RemoveRange(existingModules);
+                database.AddRange(plan.Modules);
+            }
+
+            var existingClassifications = await database.PermitClassifications
+                .Where(item => item.PermitId == permit.Id && item.PermitRevision == permit.CurrentRevision)
+                .ToListAsync(cancellationToken);
+            database.PermitClassifications.RemoveRange(existingClassifications);
+            database.AddRange(plan.Classifications);
             foreach (var fact in plan.ModuleFacts)
             {
                 var current = facts.FirstOrDefault(item => item.Name == fact.Name && item.ModuleKind == fact.ModuleKind);

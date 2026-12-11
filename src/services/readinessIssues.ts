@@ -2,9 +2,12 @@ import { qualificationLabel } from "./permitDetailPresentation";
 import { requiredModules } from "./lifecyclePrompt";
 import { isOtherArea } from "./plantAreas";
 import type { PermitDraft } from "../types";
+import { applicableDetailFields, classificationsFromActivities, unionModulesForDraft } from "./workActivities";
+import { compatibilityPermitType } from "./permitClassification";
+import { evaluateRequirements, selectedPpeFromDraft } from "./conditionalForm";
 
-export type ReadinessStatus = "COMPLETE" | "REQUIRED";
-export type CorrectionMode = "scope" | "hazards" | "controls" | "ppe" | "atmosphere" | "person";
+export type ReadinessStatus = "COMPLETE" | "REQUIRED" | "INCOMPLETE" | "PENDING" | "NOT APPLICABLE";
+export type CorrectionMode = "scope" | "hazards" | "controls" | "ppe" | "atmosphere" | "person" | "details";
 export type BlockingStage = "authorization" | "activation";
 
 export interface ReadinessIssue {
@@ -174,23 +177,15 @@ export function eligibleAssignees<T extends { enabled: boolean; qualifications: 
 }
 
 export function readinessFromDraft(draft: PermitDraft): ReadinessIssue[] {
-  const permitType = draft.kind === "hot-work"
-    ? "HOT_WORK"
-    : draft.kind === "confined-space"
-      ? "CONFINED_SPACE"
-      : draft.kind === "opening-blinding"
-        ? "OPENING_BLINDING"
-        : draft.kind === "live-electrical"
-          ? "LIVE_ELECTRICAL"
-          : draft.kind === "excavation"
-            ? "EXCAVATION"
-            : "GENERAL_WORK";
-  const ppe = `${draft.fields.ppe ?? ""} ${draft.fields.electricalPpe ?? ""}`.trim();
+  const set = classificationsFromActivities(draft.activities ?? []);
+  const permitType = compatibilityPermitType(set);
+  const modules = unionModulesForDraft(draft);
+  const ppe = selectedPpeFromDraft(draft);
   const atmosphereFacts = atmosphereFactsForType(permitType).map((item) => ({
     ...item,
     value: (draft.fields[item.name] ?? "").trim(),
   }));
-  return buildReadinessIssues({
+  const issues = buildReadinessIssues({
     permitType,
     jobDescription: draft.description,
     workOrder: draft.workOrder,
@@ -198,12 +193,42 @@ export function readinessFromDraft(draft: PermitDraft): ReadinessIssue[] {
     otherAreaDescription: draft.otherAreaDescription,
     hazards: draft.hazards,
     controls: draft.controls,
-    ppe: ppe ? ppe.split(",").map((item) => item.trim()).filter(Boolean) : [],
-    modules: requiredModules(permitType),
+    ppe,
+    modules,
     missing: [],
     atmosphericRecorded: atmosphereFacts.length === 0 ? undefined : atmosphereFacts.every((item) => item.value.length > 0),
     atmosphereFacts,
     assignments: [],
     status: draft.lifecycleStatus || "DRAFT",
   });
+  const evaluation = evaluateRequirements(draft);
+  const visibleKeys = new Set([
+    ...applicableDetailFields(draft).map((field) => field.key),
+    ...evaluation.visibleFields,
+  ]);
+  const filtered = issues.filter((issue) => {
+    if (!issue.targetField) return true;
+    if (issue.targetField === "ppe" || issue.targetField === "electricalPpe") return true;
+    if (issue.code === "PPE" || issue.code === "AREA" || issue.code === "OTHER_AREA_DESCRIPTION" || issue.code === "SCOPE" || issue.code === "WORK_ORDER" || issue.code === "HAZARDS" || issue.code === "CONTROLS") {
+      return true;
+    }
+    return visibleKeys.has(issue.targetField);
+  });
+  for (const blocker of evaluation.readinessBlockers) {
+    if (!blocker.startsWith("Field:")) continue;
+    const code = blocker.slice("Field:".length);
+    if (filtered.some((item) => item.code === blocker)) continue;
+    filtered.push({
+      code: blocker,
+      label: code,
+      status: "REQUIRED",
+      detail: "REQUIRED",
+      stage: "authorization",
+      mode: "details",
+      targetSection: "Permit Details",
+      targetField: code,
+      step: 3,
+    });
+  }
+  return filtered;
 }

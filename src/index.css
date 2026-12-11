@@ -1016,6 +1016,18 @@ button:disabled { cursor: default; color: var(--text-disabled); }
 
 .form-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .other-field { max-width: 420px; margin-top: 12px; }
+.choice-grid.compact {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 6px;
+}
+.filter.classification-filter {
+  grid-column: 1 / -1;
+}
+.choice-grid.compact .toggle {
+  min-height: 44px;
+  padding: 8px 10px;
+}
+
 .equipment-picker-results {
   list-style: none;
   margin: 0;
@@ -2598,6 +2610,33 @@ body.admin-modal-open .screen { overflow: hidden; }
 .readiness-row.is-complete,
 .readiness-row:disabled { cursor: default; }
 .readiness-row strong { font-weight: 500; }
+.yes-no-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+.yes-no-switch button {
+  min-height: 48px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  letter-spacing: 0.08em;
+  font-weight: 600;
+}
+.yes-no-switch button.on {
+  border-color: var(--accent, #2f6fed);
+  background: color-mix(in srgb, var(--accent, #2f6fed) 16%, transparent);
+}
+.yes-no-state {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+.ready-banner {
+  border: 1px solid var(--border);
+  padding: var(--space-4);
+  margin-top: var(--space-4);
+}
 .personnel-state { color: var(--text-muted); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
 .personnel-state.is-complete { letter-spacing: 0; text-transform: none; font-size: 13px; color: var(--text-dim); }
 .permit-actions { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-4); }

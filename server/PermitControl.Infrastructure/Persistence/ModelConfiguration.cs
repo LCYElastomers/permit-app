@@ -198,12 +198,36 @@ internal static class ModelConfiguration
     private static void ConfigureCatalog(ModelBuilder model)
     {
         model.Entity<WorkType>(entity => Coded(entity, "work_types"));
-        model.Entity<HazardDefinition>(entity => Coded(entity, "hazard_definitions"));
-        model.Entity<ControlDefinition>(entity => Coded(entity, "control_definitions"));
+        model.Entity<HazardDefinition>(entity =>
+        {
+            Coded(entity, "hazard_definitions");
+            entity.Property(item => item.IsPlaceholder).HasDefaultValue(false);
+        });
+        model.Entity<ControlDefinition>(entity =>
+        {
+            Coded(entity, "control_definitions");
+            entity.Property(item => item.IsPlaceholder).HasDefaultValue(false);
+        });
         model.Entity<PpeDefinition>(entity =>
         {
             Coded(entity, "ppe_definitions");
             entity.Property(item => item.Classification).HasConversion<string>().HasMaxLength(40).HasDefaultValue(PpeClassification.ADDITIONAL);
+            entity.Property(item => item.IsPlaceholder).HasDefaultValue(false);
+        });
+        model.Entity<MaterialDefinition>(entity =>
+        {
+            Coded(entity, "material_definitions");
+            entity.Property(item => item.IsPlaceholder).HasDefaultValue(false);
+        });
+        model.Entity<DepartmentDefinition>(entity =>
+        {
+            Coded(entity, "department_definitions");
+            entity.Property(item => item.IsPlaceholder).HasDefaultValue(false);
+        });
+        model.Entity<FireExtinguisherDefinition>(entity =>
+        {
+            Coded(entity, "fire_extinguisher_definitions");
+            entity.Property(item => item.IsPlaceholder).HasDefaultValue(false);
         });
         model.Entity<PermitTemplate>(entity =>
         {
@@ -236,6 +260,7 @@ internal static class ModelConfiguration
             entity.Property(item => item.Label).HasMaxLength(160).IsRequired();
             entity.Property(item => item.HelpText).HasMaxLength(400);
             entity.Property(item => item.FieldType).HasMaxLength(32).IsRequired();
+            entity.Property(item => item.IsPlaceholder).HasDefaultValue(false);
             entity.HasIndex(item => new { item.PermitType, item.Code, item.ConfigurationVersion }).IsUnique();
         });
         model.Entity<PermitFieldChoice>(entity =>
@@ -245,6 +270,7 @@ internal static class ModelConfiguration
             entity.Property(item => item.Code).HasMaxLength(40).IsRequired();
             entity.Property(item => item.Label).HasMaxLength(160).IsRequired();
             entity.Property(item => item.Description).HasMaxLength(400);
+            entity.Property(item => item.IsPlaceholder).HasDefaultValue(false);
             entity.HasIndex(item => new { item.FieldDefinitionId, item.Code }).IsUnique();
             entity.HasOne(item => item.Field).WithMany().HasForeignKey(item => item.FieldDefinitionId).OnDelete(DeleteBehavior.Restrict);
         });

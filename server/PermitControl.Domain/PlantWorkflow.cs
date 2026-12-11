@@ -42,7 +42,8 @@ public static class PlantWorkflow
         bool atmosphereReady,
         IReadOnlyList<PermitApproval> approvals,
         IReadOnlyCollection<PermitModuleKind> modules,
-        IReadOnlyCollection<QualificationType> qualified)
+        IReadOnlyCollection<QualificationType> qualified,
+        IReadOnlyList<string>? requirementBlockers = null)
     {
         var gaps = new List<string>();
         if (permit.AreaId is null) gaps.Add("Area");
@@ -55,6 +56,15 @@ public static class PlantWorkflow
         if (!approvals.Any(item => item.Decision == EquipmentReady && item.PermitRevision == permit.CurrentRevision)) gaps.Add("Equipment Owner");
         if (!approvals.Any(item => item.Decision == "ACCEPTED" && item.PermitRevision == permit.CurrentRevision)) gaps.Add("Permit Receiver");
         if (SpecialtyRequirements.Missing(permit.PermitType, modules, qualified).Count > 0) gaps.Add("Specialty qualifications");
+        if (requirementBlockers is { Count: > 0 })
+        {
+            foreach (var blocker in requirementBlockers)
+            {
+                // Lifecycle already tracks Hazards/Controls/PPE counts — keep field/module-specific blockers.
+                if (blocker is "Hazards" or "Controls" or "PPE") continue;
+                if (!gaps.Contains(blocker, StringComparer.OrdinalIgnoreCase)) gaps.Add(blocker);
+            }
+        }
         return gaps;
     }
 
@@ -67,8 +77,9 @@ public static class PlantWorkflow
         bool atmosphereReady,
         IReadOnlyList<PermitApproval> approvals,
         IReadOnlyCollection<PermitModuleKind> modules,
-        IReadOnlyCollection<QualificationType> qualified) =>
-        MissingForIssue(permit, areaName, hazardCount, controlCount, ppeCount, atmosphereReady, approvals, modules, qualified).Count == 0;
+        IReadOnlyCollection<QualificationType> qualified,
+        IReadOnlyList<string>? requirementBlockers = null) =>
+        MissingForIssue(permit, areaName, hazardCount, controlCount, ppeCount, atmosphereReady, approvals, modules, qualified, requirementBlockers).Count == 0;
 
     public static CommandResult AssignEquipmentOwner(Permit permit, User assignee, User actor, IReadOnlyCollection<string> roles, DateTimeOffset now)
     {
@@ -117,12 +128,13 @@ public static class PlantWorkflow
         int revision,
         DateTimeOffset now,
         IPinHasher hasher,
-        Guid? deviceId)
+        Guid? deviceId,
+        IReadOnlyList<string>? requirementBlockers = null)
     {
         if (!PermitCapabilities.Has(roles, nameof(AppRole.PERMIT_AUTHORIZER))) return new CommandResult("capability-required");
         if (permit.Status is not (PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW)) return new CommandResult("lifecycle-conflict");
         if (permit.CurrentRevision != revision) return new CommandResult("revision-conflict");
-        if (!ReadyToIssue(permit, areaName, hazardCount, controlCount, ppeCount, atmosphereReady, approvals, modules, qualified))
+        if (!ReadyToIssue(permit, areaName, hazardCount, controlCount, ppeCount, atmosphereReady, approvals, modules, qualified, requirementBlockers))
             return new CommandResult("permit-not-ready");
         var pinError = LifecycleCommands.Confirmed(credential, pin, now, hasher, deviceId);
         if (pinError.Error is not null) return pinError;

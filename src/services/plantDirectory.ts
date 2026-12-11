@@ -452,6 +452,7 @@ export function permitFromPlant(record: PlantPermit): Permit {
   return {
     id: record.permitNumber || record.id,
     kind: kindFromServerPermitType(record.permitType),
+    classifications: [record.permitType],
     status,
     sample: false,
     authority: "authoritative",

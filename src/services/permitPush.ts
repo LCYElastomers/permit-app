@@ -107,11 +107,14 @@ export function generalWorkPushBody(item: PushablePermitCreate, eventType = "PER
     ? working.otherAreaDescription ?? ""
     : "";
   const classifications = working.version === 3
-    ? working.classifications.map((item) => ({
-      code: item.code,
-      displayOrder: item.displayOrder,
+    ? working.classifications.map((row) => ({
+      code: row.code,
+      displayOrder: row.displayOrder,
     }))
     : [{ code: permitType, displayOrder: 0 }];
+  const activities = working.version === 3 && Array.isArray(working.activities)
+    ? working.activities.filter((value): value is string => typeof value === "string")
+    : [];
   return {
     events: [
       {
@@ -125,6 +128,7 @@ export function generalWorkPushBody(item: PushablePermitCreate, eventType = "PER
         permit: {
           permitType,
           classifications,
+          activities,
           areaId: item.draft.areaId,
           areaName: item.draft.areaName,
           otherAreaDescription,
