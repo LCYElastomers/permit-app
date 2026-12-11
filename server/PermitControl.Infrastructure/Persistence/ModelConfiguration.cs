@@ -149,7 +149,9 @@ internal static class ModelConfiguration
             entity.ToTable("permit_policies");
             entity.HasKey(item => item.Key);
             entity.Property(item => item.Key).HasMaxLength(80);
-            entity.HasData(new PermitPolicySetting { Key = PermitPolicies.AllowSelfAuthorization, Enabled = false });
+            entity.HasData(
+                new PermitPolicySetting { Key = PermitPolicies.AllowSelfAuthorization, Enabled = true },
+                new PermitPolicySetting { Key = PermitPolicies.RequirePinForLifecycleSignOff, Enabled = true });
         });
     }
 
@@ -161,8 +163,10 @@ internal static class ModelConfiguration
             entity.HasKey(item => item.Id);
             entity.Property(item => item.Name).HasMaxLength(AreaRegistration.MaxNameLength).IsRequired();
             entity.Property(item => item.Enabled).HasDefaultValue(true);
+            entity.Property(item => item.DisplayOrder).HasDefaultValue(0);
             TimestampNullable(entity.Property(item => item.UpdatedAt));
             entity.HasIndex(item => item.Name).IsUnique();
+            entity.HasIndex(item => new { item.DisplayOrder, item.Name });
         });
 
         model.Entity<Equipment>(entity =>
@@ -196,7 +200,11 @@ internal static class ModelConfiguration
         model.Entity<WorkType>(entity => Coded(entity, "work_types"));
         model.Entity<HazardDefinition>(entity => Coded(entity, "hazard_definitions"));
         model.Entity<ControlDefinition>(entity => Coded(entity, "control_definitions"));
-        model.Entity<PpeDefinition>(entity => Coded(entity, "ppe_definitions"));
+        model.Entity<PpeDefinition>(entity =>
+        {
+            Coded(entity, "ppe_definitions");
+            entity.Property(item => item.Classification).HasConversion<string>().HasMaxLength(40).HasDefaultValue(PpeClassification.ADDITIONAL);
+        });
         model.Entity<PermitTemplate>(entity =>
         {
             entity.ToTable("permit_templates");
@@ -268,6 +276,90 @@ internal static class ModelConfiguration
             entity.HasIndex(item => item.OccurredAt);
             entity.HasOne<User>().WithMany().HasForeignKey(item => item.PerformedByUserId).OnDelete(DeleteBehavior.Restrict);
         });
+        model.Entity<ClassificationDefinition>(entity =>
+        {
+            entity.ToTable("classification_definitions");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Code).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.Name).HasMaxLength(160).IsRequired();
+            entity.Property(item => item.TitleFragment).HasMaxLength(80).IsRequired();
+            entity.HasIndex(item => item.Code).IsUnique();
+            entity.HasIndex(item => item.DisplayOrder);
+            Timestamp(entity.Property(item => item.CreatedAt));
+            TimestampNullable(entity.Property(item => item.UpdatedAt));
+            entity.HasData(PermitClassificationModel.DefaultCatalog.ToArray());
+        });
+        model.Entity<PermitClassification>(entity =>
+        {
+            entity.ToTable("permit_classifications");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.ClassificationCode).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.Source).HasConversion<string>().HasMaxLength(40);
+            Timestamp(entity.Property(item => item.CreatedAt));
+            entity.HasIndex(item => new { item.PermitId, item.PermitRevision, item.ClassificationCode }).IsUnique();
+            entity.HasIndex(item => item.ClassificationCode);
+            entity.HasIndex(item => new { item.PermitId, item.PermitRevision, item.DisplayOrder });
+            entity.HasOne(item => item.Permit).WithMany().HasForeignKey(item => item.PermitId).OnDelete(DeleteBehavior.Restrict);
+        });
+        model.Entity<OpfEquipment>(entity =>
+        {
+            entity.ToTable("opf_equipment");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.EquipmentNumber).HasMaxLength(80).IsRequired();
+            entity.Property(item => item.Description).HasMaxLength(500);
+            entity.Property(item => item.FunctLocation).HasMaxLength(160);
+            Timestamp(entity.Property(item => item.SyncedAt));
+            entity.HasIndex(item => item.EquipmentNumber).IsUnique();
+            entity.HasIndex(item => item.Description);
+            entity.HasIndex(item => item.Active);
+        });
+        model.Entity<OpfEquipmentIntegrationStatus>(entity =>
+        {
+            entity.ToTable("opf_equipment_integration_status");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Id).ValueGeneratedNever();
+            entity.Property(item => item.SqlServerConnectionState).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.CatalogState).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.LastErrorCode).HasMaxLength(80);
+            entity.Property(item => item.LastErrorSummary).HasMaxLength(200);
+            TimestampNullable(entity.Property(item => item.LastSuccessfulRefreshAt));
+            TimestampNullable(entity.Property(item => item.LastCheckAt));
+            TimestampNullable(entity.Property(item => item.LastAttemptAt));
+            Timestamp(entity.Property(item => item.UpdatedAt));
+            entity.HasData(new OpfEquipmentIntegrationStatus
+            {
+                Id = 1,
+                SqlServerConnectionState = OpfEquipmentConnectionStates.Unknown,
+                CatalogState = OpfEquipmentCatalogStates.NeverSynced,
+                EquipmentCount = 0,
+                UpdatedAt = new DateTimeOffset(2026, 12, 11, 0, 0, 0, TimeSpan.Zero),
+            });
+        });
+        model.Entity<OpfEquipmentSyncRun>(entity =>
+        {
+            entity.ToTable("opf_equipment_sync_runs");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Kind).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.Outcome).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.ErrorCode).HasMaxLength(80);
+            entity.Property(item => item.ErrorSummary).HasMaxLength(200);
+            Timestamp(entity.Property(item => item.StartedAt));
+            TimestampNullable(entity.Property(item => item.CompletedAt));
+            entity.HasIndex(item => item.StartedAt);
+        });
+        model.Entity<OpfEquipmentCommand>(entity =>
+        {
+            entity.ToTable("opf_equipment_commands");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Kind).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.Status).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.ResultCode).HasMaxLength(80);
+            entity.Property(item => item.ResultSummary).HasMaxLength(200);
+            Timestamp(entity.Property(item => item.RequestedAt));
+            TimestampNullable(entity.Property(item => item.StartedAt));
+            TimestampNullable(entity.Property(item => item.CompletedAt));
+            entity.HasIndex(item => new { item.Status, item.RequestedAt });
+        });
         model.Entity<Permit>().Property(item => item.FormConfigurationVersion);
     }
 
@@ -292,6 +384,10 @@ internal static class ModelConfiguration
             entity.Property(item => item.PermitNumber).HasMaxLength(32).IsRequired();
             entity.Property(item => item.WorkOrder).HasMaxLength(40).IsRequired();
             entity.Property(item => item.JobDescription).HasMaxLength(2000).IsRequired();
+            entity.Property(item => item.EquipmentTag).HasMaxLength(80);
+            entity.Property(item => item.OtherAreaDescription).HasMaxLength(PlantAreas.OtherDescriptionMaxLength);
+            entity.Property(item => item.AdminReviewState).HasConversion<string>().HasMaxLength(40).HasDefaultValue(PermitAdminReviewState.NONE);
+            Timestamp(entity.Property(item => item.ReviewedAt));
             EnumString(entity.Property(item => item.PermitType));
             EnumString(entity.Property(item => item.Status));
             EnumString(entity.Property(item => item.CompanyType));
@@ -466,6 +562,15 @@ internal static class ModelConfiguration
             Timestamp(entity.Property(item => item.ClosedAt));
             entity.HasIndex(item => item.PermitId).IsUnique();
             RestrictPermit(entity);
+        });
+
+        model.Entity<PermitCloseoutItem>(entity =>
+        {
+            entity.ToTable("permit_closeout_items");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Code).HasMaxLength(40).IsRequired();
+            entity.HasIndex(item => new { item.PermitId, item.Code }).IsUnique();
+            entity.HasOne<Permit>().WithMany().HasForeignKey(item => item.PermitId).OnDelete(DeleteBehavior.Restrict);
         });
     }
 

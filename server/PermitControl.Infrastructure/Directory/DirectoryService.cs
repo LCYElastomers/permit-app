@@ -72,7 +72,14 @@ public sealed class DirectoryService(PermitDbContext database) : IPlantDirectory
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = search.Trim().ToLower();
-            query = query.Where(user => user.DisplayName.ToLower().Contains(term) || user.PermitUserCode.ToLower().Contains(term) || user.WindowsUsername.ToLower().Contains(term) || user.JobTitle.ToLower().Contains(term));
+            var digitsOnly = term.All(char.IsDigit);
+            // Keep this aligned with UserDirectorySearch.CodeMatches.
+            query = query.Where(user =>
+                user.DisplayName.ToLower().Contains(term)
+                || user.WindowsUsername.ToLower().Contains(term)
+                || user.JobTitle.ToLower().Contains(term)
+                || (!digitsOnly && user.PermitUserCode.ToLower().Contains(term))
+                || (digitsOnly && term.Length >= UserCodes.Width && user.PermitUserCode.ToLower().EndsWith(term)));
         }
 
         var users = await query.OrderBy(user => user.PermitUserCode).ToListAsync(cancellationToken);
@@ -305,6 +312,119 @@ public sealed class DirectoryService(PermitDbContext database) : IPlantDirectory
             LifecycleCommands.WithdrawAuthorization(permit, actor.User, actor.Credential, actor.Roles, pin, revision, reason, comments, Now(), hasher, deviceId), cancellationToken);
     }
 
+    public async Task<string?> CorrectReadinessAsync(string? token, Guid permitId, string code, string? value, Guid? assigneeId, bool acknowledgeAuthorization, Guid? deviceId, IReadOnlyList<ReadinessFieldEdit>? fields, CancellationToken cancellationToken)
+    {
+        var actor = await ActorAsync(token, cancellationToken) ?? throw new DirectoryRejected("session-required");
+        if (!PermitCapabilities.Has(actor.Roles, nameof(AppRole.REQUESTER)) && !PermitCapabilities.Has(actor.Roles, nameof(AppRole.PERMIT_AUTHORIZER)))
+            throw new DirectoryRejected("capability-required");
+        var target = ReadinessCatalog.Find(code);
+        User? assignee = null;
+        var qualified = false;
+        if (assigneeId is not null)
+        {
+            assignee = await database.Users.FirstOrDefaultAsync(item => item.Id == assigneeId, cancellationToken);
+            if (assignee is not null && target?.Qualification is not null && Enum.TryParse<QualificationType>(target.Qualification, out var qualification))
+            {
+                var now = Now();
+                qualified = await database.UserQualifications.AnyAsync(item =>
+                    item.UserId == assignee.Id
+                    && item.Enabled
+                    && item.QualificationType == qualification
+                    && (item.ExpirationDate == null || item.ExpirationDate > now)
+                    && (item.EffectiveDate == null || item.EffectiveDate <= now), cancellationToken);
+            }
+        }
+
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        var permit = await database.Permits.FirstOrDefaultAsync(item => item.Id == permitId, cancellationToken);
+        if (permit is null) return "permit-not-found";
+        var facts = await database.PermitModuleFacts.Where(item => item.PermitId == permitId && item.ModuleKind == PermitModuleKind.ATMOSPHERIC_MONITORING).ToListAsync(cancellationToken);
+        var inputs = fields?.Select(item => (item.Name, item.Value)).ToArray();
+        var error = Apply(ReadinessCommands.Apply(permit, code, value, assignee, qualified, acknowledgeAuthorization, actor.User, actor.Roles, Now(), deviceId, inputs, facts));
+        if (error is not null) return error;
+        await database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return null;
+    }
+
+    public async Task<IReadOnlyList<EligibleAssignee>> EligibleAssigneesAsync(string? token, string qualification, CancellationToken cancellationToken)
+    {
+        var actor = await ActorAsync(token, cancellationToken) ?? throw new DirectoryRejected("session-required");
+        if (!PermitCapabilities.Has(actor.Roles, nameof(AppRole.REQUESTER)) && !PermitCapabilities.Has(actor.Roles, nameof(AppRole.PERMIT_AUTHORIZER)))
+            throw new DirectoryRejected("capability-required");
+        if (!Enum.TryParse<QualificationType>(qualification, out var parsed)) return [];
+        var now = Now();
+        var holders = await database.UserQualifications.AsNoTracking()
+            .Where(item => item.Enabled && item.QualificationType == parsed && (item.ExpirationDate == null || item.ExpirationDate > now) && (item.EffectiveDate == null || item.EffectiveDate <= now))
+            .Select(item => item.UserId)
+            .ToListAsync(cancellationToken);
+        var users = await database.Users.AsNoTracking().Where(item => item.Enabled && holders.Contains(item.Id)).OrderBy(item => item.DisplayName).ToListAsync(cancellationToken);
+        return users.Select(item => new EligibleAssignee(item.Id, item.DisplayName, item.JobTitle, parsed.ToString(), "CURRENT")).ToArray();
+    }
+
+    public Task<string?> IssueAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken) =>
+        PlantAsync(token, permitId, (actor, permit, hazards, controls, ppe, modules, approvals, participants, qualified, atmosphereReady) =>
+            PlantWorkflow.Issue(permit, actor.User, actor.Credential, actor.Roles, approvals, modules, qualified, permit.Area?.Name, hazards, controls, ppe, atmosphereReady, pin, revision, Now(), hasher, deviceId), cancellationToken);
+
+    public async Task<string?> AssignEquipmentOwnerAsync(string? token, Guid permitId, Guid assigneeId, CancellationToken cancellationToken)
+    {
+        var actor = await RequireSessionAsync(token, cancellationToken);
+        var assignee = await database.Users.FirstOrDefaultAsync(item => item.Id == assigneeId, cancellationToken) ?? throw new DirectoryRejected("user-disabled");
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        var permit = await database.Permits.FirstOrDefaultAsync(item => item.Id == permitId, cancellationToken);
+        if (permit is null) return "permit-not-found";
+        var error = Apply(PlantWorkflow.AssignEquipmentOwner(permit, assignee, actor.User, actor.Roles, Now()));
+        if (error is not null) return error;
+        await database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return null;
+    }
+
+    public Task<string?> AcknowledgeEquipmentAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken) =>
+        PlantAsync(token, permitId, (actor, permit, _, _, _, _, _, participants, _, _) =>
+            PlantWorkflow.AcknowledgeEquipment(permit, actor.User, actor.Credential, actor.Roles, participants, pin, revision, Now(), hasher, deviceId), cancellationToken);
+
+    public Task<string?> ReauthorizeAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken) =>
+        PlantAsync(token, permitId, (actor, permit, _, _, _, _, _, _, _, _) =>
+            PlantWorkflow.Reauthorize(permit, actor.User, actor.Credential, actor.Roles, pin, revision, Now(), hasher, deviceId), cancellationToken);
+
+    public Task<string?> SuspendPermitAsync(string? token, Guid permitId, string reason, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken) =>
+        PlantAsync(token, permitId, (actor, permit, _, _, _, _, _, _, _, _) =>
+            PlantWorkflow.Suspend(permit, actor.User, actor.Credential, actor.Roles, reason, pin, revision, Now(), hasher, deviceId), cancellationToken);
+
+    public Task<string?> SignCloseoutAsync(string? token, Guid permitId, string role, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken) =>
+        PlantAsync(token, permitId, (actor, permit, _, _, _, _, _, participants, _, _) =>
+            PlantWorkflow.SignCloseout(permit, actor.User, actor.Credential, actor.Roles, participants, role, pin, revision, Now(), hasher, deviceId), cancellationToken);
+
+    public Task<string?> ClosePermitAsync(string? token, Guid permitId, IReadOnlyList<CloseoutAnswer> checklist, string? notes, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken)
+    {
+        var answers = checklist.ToDictionary(item => item.Code, item => (item.Completed, item.NotApplicable));
+        return PlantAsync(token, permitId, (actor, permit, _, _, _, _, approvals, _, _, _) =>
+            PlantWorkflow.Close(permit, actor.User, actor.Credential, actor.Roles, approvals, answers, notes, pin, revision, Now(), hasher, deviceId), cancellationToken);
+    }
+
+    public Task<string?> MarkReviewedAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken) =>
+        PlantAsync(token, permitId, (actor, permit, _, _, _, _, _, _, _, _) =>
+            PlantWorkflow.MarkReviewed(permit, actor.User, actor.Credential, actor.Roles, pin, revision, Now(), hasher, deviceId), cancellationToken);
+
+    public async Task<(string? Error, Guid? PermitId)> CopyForNewWorkAsync(string? token, Guid permitId, CancellationToken cancellationToken)
+    {
+        var actor = await RequireSessionAsync(token, cancellationToken);
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        var permit = await database.Permits.FirstOrDefaultAsync(item => item.Id == permitId, cancellationToken);
+        if (permit is null) return ("permit-not-found", null);
+        var number = await AllocatePermitNumberAsync(Now().Year, cancellationToken);
+        var hazards = await database.PermitHazards.Where(item => item.PermitId == permitId).ToListAsync(cancellationToken);
+        var controls = await database.PermitControls.Where(item => item.PermitId == permitId).ToListAsync(cancellationToken);
+        var ppe = await database.PermitPpe.Where(item => item.PermitId == permitId).ToListAsync(cancellationToken);
+        var result = PlantWorkflow.CopyForNewWork(permit, number, actor.User, actor.Roles, hazards, controls, ppe, Now());
+        var error = Apply(result);
+        if (error is not null) return (error, null);
+        await database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return (null, result.Copied?.Id);
+    }
+
     public async Task<string?> ReturnForCorrectionAsync(string? token, Guid permitId, int revision, Guid? deviceId, CancellationToken cancellationToken)
     {
         var actor = await RequireSessionAsync(token, cancellationToken);
@@ -316,6 +436,37 @@ public sealed class DirectoryService(PermitDbContext database) : IPlantDirectory
     {
         var actor = await RequireSessionAsync(token, cancellationToken);
         return await LifecycleAsync(permitId, (permit, hazards, ppe, modules, approvals, qualified, history) => command(actor, permit, hazards, ppe, modules, approvals, qualified, history), cancellationToken);
+    }
+
+    private async Task<string?> PlantAsync(string? token, Guid permitId, Func<Actor, Permit, int, int, int, IReadOnlyCollection<PermitModuleKind>, List<PermitApproval>, List<PermitParticipant>, IReadOnlyCollection<QualificationType>, bool, CommandResult> command, CancellationToken cancellationToken)
+    {
+        var actor = await RequireSessionAsync(token, cancellationToken);
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        var permit = await database.Permits.Include(item => item.Area).FirstOrDefaultAsync(item => item.Id == permitId, cancellationToken);
+        if (permit is null) return "permit-not-found";
+        var hazards = await database.PermitHazards.CountAsync(item => item.PermitId == permitId, cancellationToken);
+        var controls = await database.PermitControls.CountAsync(item => item.PermitId == permitId, cancellationToken);
+        var ppe = await database.PermitPpe.CountAsync(item => item.PermitId == permitId, cancellationToken);
+        var modules = await database.PermitModules.Where(item => item.PermitId == permitId).Select(item => item.Kind).ToListAsync(cancellationToken);
+        var approvals = await database.PermitApprovals.Where(item => item.PermitId == permitId).ToListAsync(cancellationToken);
+        var participants = await database.PermitParticipants.Where(item => item.PermitId == permitId).ToListAsync(cancellationToken);
+        var participantIds = participants.Where(item => item.UserId != null).Select(item => item.UserId!.Value).ToList();
+        var now = Now();
+        var qualifiedRows = await database.UserQualifications.Where(item => participantIds.Contains(item.UserId) && item.Enabled).ToListAsync(cancellationToken);
+        var qualified = qualifiedRows.Where(item => (item.ExpirationDate is null || item.ExpirationDate > now) && (item.EffectiveDate is null || item.EffectiveDate <= now)).Select(item => item.QualificationType).ToArray();
+        var requiredAtmosphere = AtmosphericMonitoring.Facts(permit.PermitType);
+        var atmosphereReady = true;
+        if (requiredAtmosphere.Count > 0)
+        {
+            var stored = await database.PermitModuleFacts.Where(item => item.PermitId == permitId && item.ModuleKind == PermitModuleKind.ATMOSPHERIC_MONITORING).ToListAsync(cancellationToken);
+            atmosphereReady = AtmosphericMonitoring.Satisfied(permit.PermitType, stored.Select(item => (item.Name, item.Value)));
+        }
+
+        var error = Apply(command(actor, permit, hazards, controls, ppe, modules, approvals, participants, qualified, atmosphereReady));
+        if (error is not null) return error;
+        await database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return null;
     }
 
     private async Task<string?> LifecycleAsync(Guid permitId, Func<Permit, int, int, IReadOnlyCollection<PermitModuleKind>, List<PermitApproval>, IReadOnlyCollection<QualificationType>, IReadOnlyList<PermitEvent>, CommandResult> command, CancellationToken cancellationToken)
@@ -388,10 +539,28 @@ public sealed class DirectoryService(PermitDbContext database) : IPlantDirectory
         if (result.Audit is not null) database.CredentialAudits.Add(result.Audit);
         if (result.Remember is not null) database.UserPinHistories.Add(result.Remember);
         if (result.Forget is not null) database.UserPinHistories.RemoveRange(result.Forget);
+        if (result.Error is not null) return result.Error;
         if (result.Approval is not null) database.PermitApprovals.Add(result.Approval);
         if (result.Event is not null) database.PermitEvents.Add(result.Event);
         if (result.Revision is not null) database.PermitRevisions.Add(result.Revision);
-        return result.Error;
+        if (result.Hazard is not null) database.PermitHazards.Add(result.Hazard);
+        if (result.Control is not null) database.PermitControls.Add(result.Control);
+        if (result.AddedPpe is not null) database.PermitPpe.Add(result.AddedPpe);
+        if (result.Participant is not null) database.PermitParticipants.Add(result.Participant);
+        if (result.Atmosphere is not null) database.AtmosphericTests.Add(result.Atmosphere);
+        if (result.ModuleFacts is not null)
+        {
+            foreach (var fact in result.ModuleFacts) database.PermitModuleFacts.Add(fact);
+        }
+
+        if (result.Closure is not null) database.PermitClosures.Add(result.Closure);
+        if (result.CloseoutItems is not null) database.PermitCloseoutItems.AddRange(result.CloseoutItems);
+        if (result.Suspension is not null) database.PermitSuspensions.Add(result.Suspension);
+        if (result.Copied is not null) database.Permits.Add(result.Copied);
+        if (result.CopiedHazards is not null) database.PermitHazards.AddRange(result.CopiedHazards);
+        if (result.CopiedControls is not null) database.PermitControls.AddRange(result.CopiedControls);
+        if (result.CopiedPpe is not null) database.PermitPpe.AddRange(result.CopiedPpe);
+        return null;
     }
 
     private async Task<SessionStart> IssueAsync(User user, CancellationToken cancellationToken)
@@ -488,6 +657,7 @@ public sealed class DirectoryService(PermitDbContext database) : IPlantDirectory
             PermitEventType.ACTIVATED,
             PermitEventType.PERMIT_ACTIVATED,
             PermitEventType.PERMIT_RETURNED_FOR_CORRECTION,
+            PermitEventType.PERMIT_UPDATED,
             PermitEventType.SUSPENDED,
             PermitEventType.PERMIT_SUSPENDED,
             PermitEventType.REAUTHORIZED,
@@ -503,6 +673,28 @@ public sealed class DirectoryService(PermitDbContext database) : IPlantDirectory
         var participantIds = await database.PermitParticipants.AsNoTracking().Where(item => item.PermitId == permit.Id && item.UserId != null).Select(item => item.UserId!.Value).ToListAsync(cancellationToken);
         var qualified = await database.UserQualifications.AsNoTracking().Where(item => participantIds.Contains(item.UserId) && item.Enabled).Select(item => item.QualificationType).ToListAsync(cancellationToken);
         var missing = SpecialtyRequirements.Missing(permit.PermitType, moduleKinds, qualified).Select(item => item.ToString()).ToArray();
+        var requiredAtmosphere = AtmosphericMonitoring.Facts(permit.PermitType);
+        IReadOnlyList<AtmosphereFactView>? atmosphereFacts = null;
+        bool atmosphericRecorded;
+        if (requiredAtmosphere.Count > 0)
+        {
+            var stored = await database.PermitModuleFacts.AsNoTracking()
+                .Where(item => item.PermitId == permit.Id && item.ModuleKind == PermitModuleKind.ATMOSPHERIC_MONITORING)
+                .ToListAsync(cancellationToken);
+            atmosphereFacts = requiredAtmosphere
+                .Select(item => new AtmosphereFactView(item.Name, item.Label, stored.FirstOrDefault(fact => fact.Name == item.Name)?.Value ?? ""))
+                .ToArray();
+            atmosphericRecorded = AtmosphericMonitoring.Satisfied(permit.PermitType, atmosphereFacts.Select(item => (item.Name, item.Value)));
+        }
+        else
+        {
+            atmosphericRecorded = await database.AtmosphericTests.AsNoTracking().AnyAsync(item => item.PermitId == permit.Id, cancellationToken);
+        }
+        var participants = await database.PermitParticipants.AsNoTracking().Where(item => item.PermitId == permit.Id && item.UserId != null).ToListAsync(cancellationToken);
+        var assignments = participants
+            .Where(item => Enum.TryParse<QualificationType>(item.RoleName, out _))
+            .Select(item => new AssignedReadiness(item.RoleName, item.DisplayName))
+            .ToArray();
         return new PermitLifecycleView(
             permit.Id,
             permit.PermitNumber,
@@ -518,10 +710,49 @@ public sealed class DirectoryService(PermitDbContext database) : IPlantDirectory
             modules,
             approvals.Select(item => new ApprovalView(item.ActingRole ?? item.RoleName, item.DisplayNameSnapshot ?? "", item.PermitUserCodeSnapshot ?? "", item.JobTitleSnapshot, item.DecidedAt, item.Decision, item.PermitRevision, item.UserId)).ToArray(),
             missing,
-            permit.Equipment?.Tag,
+            permit.EquipmentTag ?? permit.Equipment?.Tag,
             permit.CreatedBy,
             await database.PermitPolicies.AsNoTracking().Where(item => item.Key == PermitPolicies.AllowSelfAuthorization).Select(item => item.Enabled).FirstOrDefaultAsync(cancellationToken),
-            history);
+            history,
+            atmosphericRecorded,
+            assignments,
+            atmosphereFacts,
+            permit.AdminReviewState.ToString(),
+            participants.LastOrDefault(item => item.RoleName == PlantWorkflow.EquipmentOwnerRole)?.DisplayName,
+            approvals.LastOrDefault(item => item.Decision == "ACCEPTED")?.DisplayNameSnapshot,
+            await CloseoutViewAsync(permit.Id, cancellationToken),
+            permit.OtherAreaDescription);
+    }
+
+    private async Task<IReadOnlyList<CloseoutItemView>> CloseoutViewAsync(Guid permitId, CancellationToken cancellationToken)
+    {
+        var stored = await database.PermitCloseoutItems.AsNoTracking().Where(item => item.PermitId == permitId).ToListAsync(cancellationToken);
+        return PlantWorkflow.CloseoutItems.Select(item =>
+        {
+            var row = stored.FirstOrDefault(storedItem => storedItem.Code == item.Code);
+            return new CloseoutItemView(item.Code, item.Label, row?.Completed ?? false, row?.NotApplicable ?? false, item.AllowNotApplicable);
+        }).ToArray();
+    }
+
+    private async Task<string> AllocatePermitNumberAsync(int year, CancellationToken cancellationToken)
+    {
+        var connection = database.Database.GetDbConnection();
+        if (connection.State != ConnectionState.Open) await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.Transaction = database.Database.CurrentTransaction?.GetDbTransaction();
+        command.CommandText = PermitNumberSql.Allocate;
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = "year";
+        parameter.Value = year;
+        command.Parameters.Add(parameter);
+        var value = await command.ExecuteScalarAsync(cancellationToken);
+        var sequence = value switch
+        {
+            int number => number,
+            long number => checked((int)number),
+            _ => throw new DirectoryRejected("permit-number-required"),
+        };
+        return PermitNumbers.Format(year, sequence);
     }
 
     private async Task<int> AllocateCodeAsync(CancellationToken cancellationToken)

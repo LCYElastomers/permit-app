@@ -39,7 +39,9 @@ Timestamps are `timestamptz`. Enumerations are stored as strings such as `GENERA
 - nullable `activated_at`, nullable `closed_at`
 - `current_revision`
 
-Classifications: `GENERAL_WORK`, `HOT_WORK`, `CONFINED_SPACE`, `OPENING_BLINDING`, `EXCAVATION`, `LIVE_ELECTRICAL`.
+`permit_type` stores the **primary classification** for compatibility with existing readers and indexes. Authoritative multi-classification lives in `permit_classifications` (code + `DisplayOrder` per revision). Primary is the specialty with the lowest configured order; if none, `GENERAL_WORK`. There is no `COMBINED_WORK` code. See `docs/PHASE-1-UNIFIED-PERMIT-FOUNDATION.md`.
+
+Classification codes: `GENERAL_WORK`, `HOT_WORK`, `CONFINED_SPACE`, `OPENING_BLINDING`, `EXCAVATION`, `LIVE_ELECTRICAL`.
 
 Statuses: `DRAFT`, `PENDING_REVIEW`, `AUTHORIZED`, `ACTIVE`, `SUSPENDED`, `CLOSED`, `CANCELLED`, `EXPIRED`, `SUPERSEDED`.
 
@@ -94,7 +96,7 @@ Every permit child foreign key uses `ON DELETE RESTRICT`. Deleting a `permits` r
 
 ## Device working state
 
-The desktop store is not a second copy of this PostgreSQL schema. General Work drafts keep the searchable header in SQLite columns and the rest of the open form in `local_permits.working_state`. That value is JSON with a version. Version 1 stores the workflow step, hazards, controls, detail fields, names, and signatures so the draft can be reopened on the device. The first successful `PERMIT_CREATED` push copies the header, people, hazards, controls, and PPE into the tables above and writes the remaining facts into `permit_events.payload` as `general-work-facts`. It does not store the device JSON document. The official `permit_number` is assigned by `permit_number_counters` on that acceptance. A draft may omit the area, the creator, and the planned window, so those permit columns are nullable. Details are in `docs/SYNC.md`.
+The desktop store is not a second copy of this PostgreSQL schema. General Work drafts keep the searchable header in SQLite columns and the rest of the open form in `local_permits.working_state`. That value is JSON with a version. Version 1 stores the workflow step, hazards, controls, detail fields, names, and signatures so the draft can be reopened on the device. Version 2 adds `permitType` and `moduleState`. Version 3 (current writer) adds `primaryClassification`, ordered `classifications`, `activities`, `answers`, `configurationVersion`, and `retainedModuleState`, while preserving unknown keys. Readers must accept v1 and v2. Unknown versions are preserved read-only. The first successful `PERMIT_CREATED` push copies the header, people, hazards, controls, PPE, and classification rows into the tables above and writes remaining facts into `permit_events.payload` as `general-work-facts` when applicable. It does not store the device JSON document. The official `permit_number` is assigned by `permit_number_counters` on that acceptance. A draft may omit the area, the creator, and the planned window, so those permit columns are nullable. Details are in `docs/SYNC.md` and `docs/PHASE-1-UNIFIED-PERMIT-FOUNDATION.md`.
 
 ## PIN credentials
 
@@ -102,7 +104,7 @@ PIN values are not stored. The current and historical credentials use Isopoh.Cry
 
 ## Migration
 
-`PermitControl.Infrastructure` contains the EF Core migrations `InitialFoundation`, `GeneralWorkPermitSync`, `PermitPdfExport`, `PermitModuleFacts`, `20261023145009_UserDirectory`, and `20261023171410_AdministrationCatalogs`. Applying them requires a PostgreSQL database and is not part of the build. The unapplied scripts are `server/permit-user-directory.sql` and `server/permit-administration.sql`. Apply the user-directory script before the administration script. Do not re-apply `server/permit-pdf-export.sql` or `server/permit-module-facts.sql` if those have already been applied.
+`PermitControl.Infrastructure` contains the EF Core migrations through `20261211173301_UnifiedPermitClassificationFoundation` (classification definitions, permit classifications, and `RequirePinForLifecycleSignOff` policy). Applying migrations requires a PostgreSQL database and is not part of the build or desktop startup. Companion idempotent SQL: `server/unified-permit-classification-foundation.sql`. Do not re-apply earlier SQL mirrors if the matching EF migrations have already been applied.
 
 ## Administration catalogs
 

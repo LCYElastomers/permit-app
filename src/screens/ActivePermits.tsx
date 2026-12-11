@@ -11,18 +11,20 @@ import { PlantRefresh, stationSamplePermits, useAuthoritativePermits } from "../
 export function ActivePermits({ filter = "active" }: { filter?: PermitFilter }) {
   const { permits, drafts, openPermit, openStoredPermit, openPlantPermit, showActive, listArea } = usePermits();
   const browse = usePermitBrowse(filter === "expiring" ? "expiring" : "active");
-  const { plant, refresh, ready } = useAuthoritativePermits(["ACTIVE"]);
+  const { plant, refresh, ready } = useAuthoritativePermits(["ACTIVE", "SUSPENDED"]);
   const plantNumbers = new Set(plant.map((permit) => permit.id));
   const real = drafts.filter((draft) => draft.lifecycleStatus === "ACTIVE" && !(draft.permitNumber && plantNumbers.has(draft.permitNumber)));
   const clock = usePlantClock();
 
-  const active = stationSamplePermits(permits, "active")
+  const active = [...stationSamplePermits(permits, "active"), ...stationSamplePermits(permits, "suspended")]
     .filter((permit) => (listArea ? permit.area === listArea : true))
     .slice()
     .sort((a, b) => bySort(browse.sort, a, b));
   const shown = (filter === "expiring" ? active.filter((permit) => expiryState(permit.expires, clock.hm) !== "ok") : active)
     .filter((permit) => browse.accept(sampleRow(permit)));
-  const plantShown = plant.filter((permit) => browse.accept(plantRow(permit)));
+  const plantShown = plant
+    .filter((permit) => filter !== "expiring" || expiryState(permit.expires, clock.hm) === "soon" || expiryState(permit.expires, clock.hm) === "overdue")
+    .filter((permit) => browse.accept(plantRow(permit)));
   const realShown = real.filter((draft) => browse.accept(draftRow(draft)));
   const browseRows = [...plant.map(plantRow), ...real.map(draftRow), ...active.map(sampleRow)];
 
@@ -63,7 +65,7 @@ export function ActivePermits({ filter = "active" }: { filter?: PermitFilter }) 
           <div className="row-top">
             <span className="pid mono">{permit.id}</span>
             <span className="kind">{kindTitle(permit.kind)}</span>
-            <span className="row-status"><span className="screen-meta">ACTIVE · WORK AUTHORIZED</span></span>
+            <span className="row-status"><span className="screen-meta">{standingLabel(permit, clock.hm)}</span></span>
           </div>
           <div className="row-work">{permit.work}</div>
         </button>
@@ -94,6 +96,14 @@ export function ActivePermits({ filter = "active" }: { filter?: PermitFilter }) 
       )}
     </div>
   );
+}
+
+function standingLabel(permit: Permit, nowHm: string): string {
+  if (permit.plantRecord?.status === "SUSPENDED" || permit.status === "suspended") return "SUSPENDED · WORK NOT AUTHORIZED";
+  const expiry = expiryState(permit.expires, nowHm);
+  if (expiry === "soon") return "ACTIVE · EXPIRING";
+  if (expiry === "overdue") return "ACTIVE · WORK NOT AUTHORIZED";
+  return "ACTIVE · WORK AUTHORIZED";
 }
 
 function plantRow(permit: Permit): BrowseRow {
@@ -130,6 +140,7 @@ function PermitRow({
         <span className="pid mono">{permit.id}</span>
         <span className="kind">{kindShort(permit.kind)}</span>
         <span className="row-status">
+          <span className="screen-meta">{permit.status === "suspended" ? "SUSPENDED · WORK NOT AUTHORIZED" : "ACTIVE · WORK AUTHORIZED"}</span>
           {expiry === "soon" && remaining ? (
             <span className="expiry-flag">
               <strong>{remaining}</strong>

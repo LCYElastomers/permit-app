@@ -42,6 +42,7 @@ public sealed class Area
     public Guid Id { get; set; }
     public string Name { get; set; } = "";
     public bool Enabled { get; set; } = true;
+    public int DisplayOrder { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
 }
 
@@ -87,6 +88,11 @@ public sealed class Permit
     public DateTimeOffset? ExpiresAt { get; set; }
     public DateTimeOffset? ActivatedAt { get; set; }
     public DateTimeOffset? ClosedAt { get; set; }
+    public string? EquipmentTag { get; set; }
+    public string? OtherAreaDescription { get; set; }
+    public PermitAdminReviewState AdminReviewState { get; set; } = PermitAdminReviewState.NONE;
+    public DateTimeOffset? ReviewedAt { get; set; }
+    public Guid? ReviewedBy { get; set; }
     public int CurrentRevision { get; set; }
     public int? FormConfigurationVersion { get; set; }
 
@@ -247,6 +253,15 @@ public sealed class PermitClosure
     public DateTimeOffset ClosedAt { get; set; }
     public Guid ClosedBy { get; set; }
     public string? Notes { get; set; }
+}
+
+public sealed class PermitCloseoutItem
+{
+    public Guid Id { get; set; }
+    public Guid PermitId { get; set; }
+    public string Code { get; set; } = "";
+    public bool Completed { get; set; }
+    public bool NotApplicable { get; set; }
 }
 
 public sealed class Attachment

@@ -3,20 +3,18 @@ import { permitType } from "../permitTypes";
 import { kindShort, kindTitle } from "../workflow";
 import { Kv, ScreenHead, StateMark } from "../components/ui";
 import { PermitBrowseBar, PermitStatusFilters, usePermitBrowse, type BrowseRow } from "../components/PermitFilters";
-import { bySort } from "../services/navigationContext";
-import { PlantRefresh, stationSamplePermits, useAuthoritativePermits } from "../services/plantLists";
+import { PlantRefresh, useAuthoritativePermits } from "../services/plantLists";
+import type { Permit, PermitDraft } from "../types";
 
-const PENDING_STATUSES = ["PENDING_REVIEW", "AUTHORIZED"];
+const REVIEW_STATUSES = ["CLOSED"];
 
 export function PendingReview() {
-  const { permits, drafts, openPermit, openStoredPermit, openPlantPermit } = usePermits();
+  const { openPermit, openStoredPermit, openPlantPermit } = usePermits();
   const browse = usePermitBrowse("pending");
-  const { plant, refresh, ready } = useAuthoritativePermits(PENDING_STATUSES);
-  const plantNumbers = new Set(plant.map((permit) => permit.id));
-  const real = drafts.filter((draft) => draft.lifecycleStatus === "PENDING_REVIEW" && !(draft.permitNumber && plantNumbers.has(draft.permitNumber)));
-  const pending = stationSamplePermits(permits, "pending")
-    .slice()
-    .sort((a, b) => bySort(browse.sort, a, b));
+  const { plant: closed, refresh, ready } = useAuthoritativePermits(REVIEW_STATUSES);
+  const plant = closed.filter((permit) => permit.plantRecord?.adminReviewState === "AWAITING_REVIEW");
+  const real: PermitDraft[] = [];
+  const pending: Permit[] = [];
   const plantShown = plant.filter((permit) => browse.accept(rowOf(permit.id, permit.kind, permit.area, permit.company, [permit.work, permit.workOrder, permit.equipment])));
   const realShown = real.filter((draft) => browse.accept(rowOf(draft.permitNumber ?? "", draft.kind, draft.area, "", [draft.description, draft.place, draft.workOrder])));
   const pendingShown = pending.filter((permit) => browse.accept(rowOf(permit.id, permit.kind, permit.area, permit.company, [permit.work, permit.jobDescription, permit.workOrder, permit.equipment, permit.location])));
@@ -33,7 +31,7 @@ export function PendingReview() {
         title="Permits"
         meta={`${plantShown.length} PLANT RECORDS · ${realShown.length} ON THIS DEVICE · ${pendingShown.length} STATION SAMPLES`}
       />
-      <PermitStatusFilters current="pending" />
+      <PermitStatusFilters current="review" />
       <PermitBrowseBar
         query={browse.query}
         area={browse.area}
@@ -51,7 +49,7 @@ export function PendingReview() {
           <div className="row-top">
             <span className="pid mono">{permit.id}</span>
             <span className="kind">{kindTitle(permit.kind)}</span>
-            <span className="row-status"><span className="screen-meta">{permit.plantRecord?.status === "AUTHORIZED" ? "AUTHORIZED · NOT ACTIVE FOR WORK" : "PENDING REVIEW"}</span></span>
+            <span className="row-status"><span className="screen-meta">AWAITING ADMIN REVIEW</span></span>
           </div>
           <div className="row-work">{permit.work}</div>
         </button>
@@ -67,7 +65,7 @@ export function PendingReview() {
         </button>
       ))}
       {plantShown.length === 0 && realShown.length === 0 && pendingShown.length === 0 ? (
-        <p className="empty">No permits are waiting for review.</p>
+        <p className="empty">No closed permits are waiting for administrative review.</p>
       ) : null}
       {pendingShown.length > 0 ? <p className="empty tight">Station samples below are not plant records.</p> : null}
       {pendingShown.length === 0 ? null : (

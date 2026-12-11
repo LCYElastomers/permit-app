@@ -28,6 +28,17 @@ public interface IPlantDirectory
     Task<string?> ActivateAsync(string? token, Guid permitId, string pin, int revision, string? actingRole, Guid? deviceId, CancellationToken cancellationToken);
     Task<string?> ReturnForCorrectionAsync(string? token, Guid permitId, int revision, Guid? deviceId, CancellationToken cancellationToken);
     Task<string?> WithdrawAuthorizationAsync(string? token, Guid permitId, string pin, int revision, string? reason, string? comments, Guid? deviceId, CancellationToken cancellationToken);
+    Task<string?> CorrectReadinessAsync(string? token, Guid permitId, string code, string? value, Guid? assigneeId, bool acknowledgeAuthorization, Guid? deviceId, IReadOnlyList<ReadinessFieldEdit>? fields, CancellationToken cancellationToken);
+    Task<string?> IssueAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
+    Task<string?> AssignEquipmentOwnerAsync(string? token, Guid permitId, Guid assigneeId, CancellationToken cancellationToken);
+    Task<string?> AcknowledgeEquipmentAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
+    Task<string?> SuspendPermitAsync(string? token, Guid permitId, string reason, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
+    Task<string?> SignCloseoutAsync(string? token, Guid permitId, string role, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
+    Task<string?> ClosePermitAsync(string? token, Guid permitId, IReadOnlyList<CloseoutAnswer> checklist, string? notes, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
+    Task<string?> MarkReviewedAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
+    Task<string?> ReauthorizeAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
+    Task<(string? Error, Guid? PermitId)> CopyForNewWorkAsync(string? token, Guid permitId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<EligibleAssignee>> EligibleAssigneesAsync(string? token, string qualification, CancellationToken cancellationToken);
 }
 
 public sealed record IdentityBootstrap(string Kind, SessionStart? Session, IReadOnlyList<UserChoice> Choices);
@@ -38,4 +49,10 @@ public sealed record NotificationPreferenceEdit(string Channel, string Topic, bo
 public sealed record SelfProfileEdit(string? Email, string? MobilePhone, string? AlternatePhone, IReadOnlyList<NotificationPreferenceEdit> Preferences);
 public sealed record ApprovalView(string ActingRole, string DisplayName, string PermitUserCode, string? JobTitle, DateTimeOffset? At, string Decision = "", int Revision = 0, Guid? UserId = null);
 public sealed record AuthorizationHistoryEntry(int Revision, string Action, string DisplayName, DateTimeOffset? At, string? PermitUserCode, Guid? UserId, string? Reason = null);
-public sealed record PermitLifecycleView(Guid Id, string PermitNumber, string PermitType, string Status, int Revision, string JobDescription, string WorkOrder, string? AreaName, IReadOnlyList<string> Hazards, IReadOnlyList<string> Controls, IReadOnlyList<string> Ppe, IReadOnlyList<string> Modules, IReadOnlyList<ApprovalView> Approvals, IReadOnlyList<string> Missing, string? EquipmentTag, Guid? CreatedBy, bool AllowSelfAuthorization, IReadOnlyList<AuthorizationHistoryEntry>? AuthorizationHistory = null);
+public sealed record AssignedReadiness(string Qualification, string DisplayName);
+public sealed record ReadinessFieldEdit(string Name, string? Value);
+public sealed record AtmosphereFactView(string Name, string Label, string Value);
+public sealed record CloseoutAnswer(string Code, bool Completed, bool NotApplicable);
+public sealed record CloseoutItemView(string Code, string Label, bool Completed, bool NotApplicable, bool AllowNotApplicable);
+public sealed record EligibleAssignee(Guid Id, string DisplayName, string JobTitle, string Qualification, string Status);
+public sealed record PermitLifecycleView(Guid Id, string PermitNumber, string PermitType, string Status, int Revision, string JobDescription, string WorkOrder, string? AreaName, IReadOnlyList<string> Hazards, IReadOnlyList<string> Controls, IReadOnlyList<string> Ppe, IReadOnlyList<string> Modules, IReadOnlyList<ApprovalView> Approvals, IReadOnlyList<string> Missing, string? EquipmentTag, Guid? CreatedBy, bool AllowSelfAuthorization, IReadOnlyList<AuthorizationHistoryEntry>? AuthorizationHistory = null, bool AtmosphericRecorded = false, IReadOnlyList<AssignedReadiness>? Assignments = null, IReadOnlyList<AtmosphereFactView>? AtmosphereFacts = null, string? AdminReviewState = null, string? EquipmentOwner = null, string? PermitReceiver = null, IReadOnlyList<CloseoutItemView>? Closeout = null, string? OtherAreaDescription = null);

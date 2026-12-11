@@ -32,7 +32,7 @@ export function FieldHome() {
             <span className="n">{drafts.length}</span> Drafts
           </button>
           <button type="button" onClick={() => go("pending")}>
-            <span className="n">{snap.pending}</span> Pending Review
+            <span className="n">{snap.review}</span> Review
           </button>
           <button type="button" onClick={() => showActive("all")}>
             <span className="n">{snap.active}</span> Active

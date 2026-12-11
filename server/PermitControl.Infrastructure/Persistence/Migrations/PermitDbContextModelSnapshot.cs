@@ -28,6 +28,11 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<int>("DisplayOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<bool>("Enabled")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -45,6 +50,8 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Name")
                         .IsUnique();
+
+                    b.HasIndex("DisplayOrder", "Name");
 
                     b.ToTable("areas", (string)null);
                 });
@@ -154,6 +161,120 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
                     b.HasIndex("PermitId");
 
                     b.ToTable("attachments", (string)null);
+                });
+
+            modelBuilder.Entity("PermitControl.Domain.ClassificationDefinition", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsSpecialty")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("TitleFragment")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique();
+
+                    b.HasIndex("DisplayOrder");
+
+                    b.ToTable("classification_definitions", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("c1000001-0000-4000-8000-000000000001"),
+                            Code = "EXCAVATION",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 11, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DisplayOrder = 10,
+                            Enabled = true,
+                            IsSpecialty = true,
+                            Name = "Excavation",
+                            TitleFragment = "EXCAVATION"
+                        },
+                        new
+                        {
+                            Id = new Guid("c1000002-0000-4000-8000-000000000002"),
+                            Code = "HOT_WORK",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 11, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DisplayOrder = 20,
+                            Enabled = true,
+                            IsSpecialty = true,
+                            Name = "Hot Work",
+                            TitleFragment = "HOT WORK"
+                        },
+                        new
+                        {
+                            Id = new Guid("c1000003-0000-4000-8000-000000000003"),
+                            Code = "CONFINED_SPACE",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 11, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DisplayOrder = 30,
+                            Enabled = true,
+                            IsSpecialty = true,
+                            Name = "Confined Space",
+                            TitleFragment = "CONFINED SPACE"
+                        },
+                        new
+                        {
+                            Id = new Guid("c1000004-0000-4000-8000-000000000004"),
+                            Code = "OPENING_BLINDING",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 11, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DisplayOrder = 40,
+                            Enabled = true,
+                            IsSpecialty = true,
+                            Name = "Opening / Blinding",
+                            TitleFragment = "OPENING / BLINDING"
+                        },
+                        new
+                        {
+                            Id = new Guid("c1000005-0000-4000-8000-000000000005"),
+                            Code = "LIVE_ELECTRICAL",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 11, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DisplayOrder = 50,
+                            Enabled = true,
+                            IsSpecialty = true,
+                            Name = "Live Electrical",
+                            TitleFragment = "LIVE ELECTRICAL"
+                        },
+                        new
+                        {
+                            Id = new Guid("c1000006-0000-4000-8000-000000000006"),
+                            Code = "GENERAL_WORK",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 11, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            DisplayOrder = 100,
+                            Enabled = true,
+                            IsSpecialty = false,
+                            Name = "General Work",
+                            TitleFragment = "GENERAL WORK"
+                        });
                 });
 
             modelBuilder.Entity("PermitControl.Domain.ConfigurationAudit", b =>
@@ -473,6 +594,182 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
                     b.ToTable("isolations", (string)null);
                 });
 
+            modelBuilder.Entity("PermitControl.Domain.OpfEquipment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("EquipmentNumber")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("FunctLocation")
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<DateTimeOffset>("SyncedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Active");
+
+                    b.HasIndex("Description");
+
+                    b.HasIndex("EquipmentNumber")
+                        .IsUnique();
+
+                    b.ToTable("opf_equipment", (string)null);
+                });
+
+            modelBuilder.Entity("PermitControl.Domain.OpfEquipmentCommand", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("RequestedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<Guid?>("RequestedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ResultCode")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("ResultSummary")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Status", "RequestedAt");
+
+                    b.ToTable("opf_equipment_commands", (string)null);
+                });
+
+            modelBuilder.Entity("PermitControl.Domain.OpfEquipmentIntegrationStatus", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CatalogState")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int>("EquipmentCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("LastAttemptAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<DateTimeOffset?>("LastCheckAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("LastErrorSummary")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset?>("LastSuccessfulRefreshAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<string>("SqlServerConnectionState")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("opf_equipment_integration_status", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            CatalogState = "NEVER_SYNCED",
+                            EquipmentCount = 0,
+                            SqlServerConnectionState = "UNKNOWN",
+                            UpdatedAt = new DateTimeOffset(new DateTime(2026, 12, 11, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0))
+                        });
+                });
+
+            modelBuilder.Entity("PermitControl.Domain.OpfEquipmentSyncRun", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<string>("ErrorCode")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("ErrorSummary")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int>("RowsRead")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RowsUpserted")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StartedAt");
+
+                    b.ToTable("opf_equipment_sync_runs", (string)null);
+                });
+
             modelBuilder.Entity("PermitControl.Domain.Permit", b =>
                 {
                     b.Property<Guid>("Id")
@@ -481,6 +778,13 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset?>("ActivatedAt")
                         .HasColumnType("timestamptz");
+
+                    b.Property<string>("AdminReviewState")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("NONE");
 
                     b.Property<Guid?>("AreaId")
                         .HasColumnType("uuid");
@@ -508,6 +812,10 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("EquipmentId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("EquipmentTag")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
                     b.Property<DateTimeOffset?>("ExpiresAt")
                         .HasColumnType("timestamptz");
 
@@ -518,6 +826,10 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("OtherAreaDescription")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
 
                     b.Property<string>("PermitNumber")
                         .IsRequired()
@@ -531,6 +843,12 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset?>("PlannedStart")
                         .HasColumnType("timestamptz");
+
+                    b.Property<DateTimeOffset?>("ReviewedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<Guid?>("ReviewedBy")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -626,6 +944,74 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("permit_approvals", (string)null);
+                });
+
+            modelBuilder.Entity("PermitControl.Domain.PermitClassification", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ClassificationCode")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("PermitId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("PermitRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClassificationCode");
+
+                    b.HasIndex("PermitId", "PermitRevision", "ClassificationCode")
+                        .IsUnique();
+
+                    b.HasIndex("PermitId", "PermitRevision", "DisplayOrder");
+
+                    b.ToTable("permit_classifications", (string)null);
+                });
+
+            modelBuilder.Entity("PermitControl.Domain.PermitCloseoutItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<bool>("Completed")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("NotApplicable")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("PermitId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PermitId", "Code")
+                        .IsUnique();
+
+                    b.ToTable("permit_closeout_items", (string)null);
                 });
 
             modelBuilder.Entity("PermitControl.Domain.PermitClosure", b =>
@@ -1054,7 +1440,12 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
                         new
                         {
                             Key = "AllowSelfAuthorization",
-                            Enabled = false
+                            Enabled = true
+                        },
+                        new
+                        {
+                            Key = "RequirePinForLifecycleSignOff",
+                            Enabled = true
                         });
                 });
 
@@ -1278,6 +1669,13 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Classification")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("ADDITIONAL");
+
                     b.Property<string>("Code")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -1370,6 +1768,11 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
                         {
                             Id = new Guid("a0000008-0000-4000-8000-000000000008"),
                             Name = "VIEWER"
+                        },
+                        new
+                        {
+                            Id = new Guid("a0000009-0000-4000-8000-000000000009"),
+                            Name = "CLOSED_PERMIT_REVIEWER"
                         });
                 });
 
@@ -2148,6 +2551,26 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Permit");
+                });
+
+            modelBuilder.Entity("PermitControl.Domain.PermitClassification", b =>
+                {
+                    b.HasOne("PermitControl.Domain.Permit", "Permit")
+                        .WithMany()
+                        .HasForeignKey("PermitId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Permit");
+                });
+
+            modelBuilder.Entity("PermitControl.Domain.PermitCloseoutItem", b =>
+                {
+                    b.HasOne("PermitControl.Domain.Permit", null)
+                        .WithMany()
+                        .HasForeignKey("PermitId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("PermitControl.Domain.PermitClosure", b =>

@@ -272,7 +272,7 @@ impl LocalDatabase {
             .conn
             .prepare(
                 "SELECT id, name, server_updated_at, local_updated_at
-                 FROM reference_areas ORDER BY name, id",
+                 FROM reference_areas ORDER BY rowid, id",
             )
             .map_err(fail)?;
         let rows = statement
@@ -1444,7 +1444,7 @@ fn working_state_supported(value: &serde_json::Value) -> bool {
     if value.get("preserved").and_then(serde_json::Value::as_bool) == Some(true) {
         return false;
     }
-    matches!(value.get("version").and_then(serde_json::Value::as_i64), Some(1) | Some(2))
+    matches!(value.get("version").and_then(serde_json::Value::as_i64), Some(1) | Some(2) | Some(3))
 }
 
 fn stored_working_state_writable(conn: &Connection, id: &str) -> Result<(), StoreError> {
@@ -1465,7 +1465,7 @@ fn stored_working_state_writable(conn: &Connection, id: &str) -> Result<(), Stor
         }
     };
     let version = value.get("version").and_then(serde_json::Value::as_i64);
-    if matches!(version, Some(1) | Some(2)) {
+    if matches!(version, Some(1) | Some(2) | Some(3)) {
         return Ok(());
     }
     log::error!(
@@ -1526,6 +1526,62 @@ fn canonical_working_state(value: &serde_json::Value, permit_type: &str) -> Resu
             return Err(StoreError::WorkingStateInvalid);
         }
         declared.to_string()
+    } else if version == Some(3) {
+        let primary = object
+            .get("primaryClassification")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| object.get("permitType").and_then(serde_json::Value::as_str))
+            .unwrap_or("");
+        if !permit_type_ok(primary) || primary != permit_type {
+            log::error!("working state invalid permit_type={permit_type} version=3 category=working-state-invalid");
+            return Err(StoreError::WorkingStateInvalid);
+        }
+        let step = object.get("workflowStep").and_then(serde_json::Value::as_i64);
+        if step.is_none_or(|step| !(0..=5).contains(&step)) {
+            log::error!("working state invalid permit_type={permit_type} version=3 category=working-state-invalid");
+            return Err(StoreError::WorkingStateInvalid);
+        }
+        let Some(classifications) = object.get("classifications").and_then(serde_json::Value::as_array) else {
+            log::error!("working state invalid permit_type={permit_type} version=3 category=working-state-invalid");
+            return Err(StoreError::WorkingStateInvalid);
+        };
+        if classifications.is_empty() {
+            log::error!("working state invalid permit_type={permit_type} version=3 category=working-state-invalid");
+            return Err(StoreError::WorkingStateInvalid);
+        }
+        for item in classifications {
+            let Some(code) = item.get("code").and_then(serde_json::Value::as_str) else {
+                log::error!("working state invalid permit_type={permit_type} version=3 category=working-state-invalid");
+                return Err(StoreError::WorkingStateInvalid);
+            };
+            if !permit_type_ok(code) {
+                log::error!("working state invalid permit_type={permit_type} version=3 category=working-state-invalid");
+                return Err(StoreError::WorkingStateInvalid);
+            }
+            if item.get("displayOrder").and_then(serde_json::Value::as_i64).is_none() {
+                log::error!("working state invalid permit_type={permit_type} version=3 category=working-state-invalid");
+                return Err(StoreError::WorkingStateInvalid);
+            }
+        }
+        if !object.get("activities").is_some_and(serde_json::Value::is_array) {
+            log::error!("working state invalid permit_type={permit_type} version=3 category=working-state-invalid");
+            return Err(StoreError::WorkingStateInvalid);
+        }
+        let Some(module_state) = object.get("moduleState").and_then(serde_json::Value::as_object) else {
+            log::error!("working state invalid permit_type={permit_type} version=3 category=working-state-invalid");
+            return Err(StoreError::WorkingStateInvalid);
+        };
+        if !module_state.get("hazards").is_some_and(serde_json::Value::is_array)
+            || !module_state.get("controls").is_some_and(serde_json::Value::is_array)
+            || !module_state.get("fields").is_some_and(serde_json::Value::is_object)
+            || !module_state.get("names").is_some_and(serde_json::Value::is_object)
+            || !module_state.get("signatures").is_some_and(serde_json::Value::is_object)
+        {
+            log::error!("working state invalid permit_type={permit_type} version=3 category=working-state-invalid");
+            return Err(StoreError::WorkingStateInvalid);
+        }
+        // Retain unknown keys by serializing the original object unchanged.
+        primary.to_string()
     } else {
         log::error!(
             "working state version unsupported permit_type={permit_type} version={} category=working-state-version-unsupported",

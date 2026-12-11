@@ -46,6 +46,7 @@ public sealed class PpeDefinition
     public string? Description { get; set; }
     public bool Enabled { get; set; } = true;
     public int DisplayOrder { get; set; }
+    public PpeClassification Classification { get; set; } = PpeClassification.ADDITIONAL;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
 }
@@ -193,6 +194,13 @@ public static class CatalogRules
 
     public static string? AreaChange(bool referencedByPermit, string currentName, string nextName) =>
         referencedByPermit && !string.Equals(currentName, nextName, StringComparison.Ordinal) ? "area-history-preserved" : null;
+
+    /// <summary>
+    /// Only stakeholder-confirmed Areas may be active/selectable for new Permits.
+    /// Obsolete sample Areas stay referentially valid while Enabled = false.
+    /// </summary>
+    public static string? AreaActivation(string name, bool enabled) =>
+        enabled && !PlantAreas.IsConfirmed(name) ? "area-not-selectable" : null;
 
     public static string? PermitTypeCode(string? value) =>
         PermitModuleComposition.TryType(value, out _) ? null : "permit-type-invalid";

@@ -7,11 +7,14 @@ import { ScreenHead } from "../components/ui";
 export function DraftsScreen() {
   const { drafts, loadDraft, openPlantPermit, listMemory, patchListMemory } = usePermits();
   const memory = listMemory("drafts");
-  const { plant, refresh, ready } = useAuthoritativePermits(["DRAFT"]);
+  const { plant, refresh, ready } = useAuthoritativePermits(["DRAFT", "PENDING_REVIEW", "AUTHORIZED"]);
   const plantNumbers = new Set(plant.map((permit) => permit.id));
   const needle = memory.query.trim().toLowerCase();
   const matches = (text: string[]) => !needle || text.join(" ").toLowerCase().includes(needle);
-  const open = drafts.filter((draft) => (draft.lifecycleStatus ?? "DRAFT") === "DRAFT" && !(draft.permitNumber && plantNumbers.has(draft.permitNumber)) && matches([draft.permitNumber ?? "", draft.description, draft.area, draft.place, draft.workOrder]));
+  const open = drafts.filter((draft) => {
+    const status = draft.lifecycleStatus ?? "DRAFT";
+    return (status === "DRAFT" || status === "PENDING_REVIEW" || status === "AUTHORIZED") && !(draft.permitNumber && plantNumbers.has(draft.permitNumber)) && matches([draft.permitNumber ?? "", draft.description, draft.area, draft.place, draft.workOrder]);
+  });
   const plantShown = plant.filter((permit) => matches([permit.id, permit.work, permit.area, permit.workOrder]));
 
   return (
@@ -31,7 +34,7 @@ export function DraftsScreen() {
           <div className="row-top">
             <span className="pid mono">{permit.id}</span>
             <span className="kind">{kindTitle(permit.kind)}</span>
-            <span className="row-status"><span className="screen-meta">DRAFT · SYNCHRONIZED</span></span>
+            <span className="row-status"><span className="screen-meta">{permit.plantRecord?.status === "AUTHORIZED" ? "AUTHORIZED · NOT ACTIVE FOR WORK" : permit.plantRecord?.status === "PENDING_REVIEW" ? "PREPARED · NOT ISSUED" : "DRAFT · SYNCHRONIZED"}</span></span>
           </div>
           <div className="row-work">{permit.work}</div>
         </button>
@@ -47,11 +50,15 @@ export function DraftsScreen() {
               <span className="kind">{kindTitle(draft.kind)}</span>
               <span className="row-status">
                 <span className="screen-meta">
-                  {draft.permitNumber
-                    ? "DRAFT · SYNCHRONIZED"
-                    : draft.outboxStatus === "ATTENTION"
-                      ? "SAVED LOCALLY · NEEDS ATTENTION"
-                      : "SAVED LOCALLY · PENDING SYNC"}
+                  {draft.lifecycleStatus === "AUTHORIZED"
+                    ? "AUTHORIZED · NOT ACTIVE FOR WORK"
+                    : draft.lifecycleStatus === "PENDING_REVIEW"
+                      ? "PREPARED · NOT ISSUED"
+                      : draft.permitNumber
+                        ? "DRAFT · SYNCHRONIZED"
+                        : draft.outboxStatus === "ATTENTION"
+                          ? "SAVED LOCALLY · NEEDS ATTENTION"
+                          : "SAVED LOCALLY · PENDING SYNC"}
                 </span>
               </span>
             </div>

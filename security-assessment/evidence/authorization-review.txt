@@ -1,0 +1,21 @@
+Assessment date: 2026-11-11
+Method: Trace from controllers to DirectoryService/AdministrationService/GeneralWorkSync/PermitPdfExportService
+
+Authenticated (token-checked) paths (service-layer):
+- User administration (ADMIN / SUPER_ADMIN with PIN for sensitive mutations)
+- Permit lifecycle mutations (role + often PIN)
+- Administration catalogs (ADMIN capability via CatalogRules.Access)
+
+Unauthenticated / no-token paths (confirmed by code):
+- GET /api/v1/permits and GET /api/v1/permits/{id} -> ListPermitsAsync/GetPermitAsync take no token
+- POST /api/v1/sync/push -> GeneralWorkSync.PushAsync has no session check
+- POST /api/v1/permits/{id}/exports/pdf and GET /api/v1/permit-exports/{id}/content -> no token
+- GET/POST /api/v1/areas -> no token; Create mutates plant areas
+- GET /api/v1/health and /ready (expected for probes)
+
+Framework note:
+- PermitAuthorization policy constants exist but Program.cs does not call AddAuthentication/AddAuthorization.
+- Controllers manually pass Authorization header strings into services.
+
+UI note:
+- Screens hide admin controls based on roles; this is not a substitute for server enforcement on the open endpoints above.

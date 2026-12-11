@@ -1,7 +1,15 @@
 import type { PermitDraft } from "../types";
 import { invokeCommand, notifyLocalStoreChanged } from "./localStore";
+import {
+  compatibilityPermitType,
+  fromLegacyPermitType,
+  isClassificationCode,
+  resolveClassifications,
+  type ClassificationAssignmentView,
+  type ClassificationCode,
+} from "./permitClassification";
 
-export const WORKING_STATE_VERSION = 2;
+export const WORKING_STATE_VERSION = 3;
 
 const SERVER_TYPES = {
   general: "GENERAL_WORK",
@@ -39,10 +47,11 @@ export interface GeneralWorkWorkingState {
   signatures: Record<string, { name: string; time: string }>;
 }
 
-export interface PermitWorkingState {
+export interface PermitWorkingStateV2 {
   version: 2;
   permitType: string;
   workflowStep: number;
+  otherAreaDescription?: string;
   moduleState: {
     hazards: string[];
     controls: string[];
@@ -51,6 +60,30 @@ export interface PermitWorkingState {
     signatures: Record<string, { name: string; time: string }>;
   };
 }
+
+export interface PermitWorkingState {
+  version: 3;
+  primaryClassification: ClassificationCode;
+  classifications: ClassificationAssignmentView[];
+  activities: string[];
+  workflowStep: number;
+  otherAreaDescription?: string;
+  configurationVersion?: number | null;
+  answers?: Record<string, string>;
+  moduleState: {
+    hazards: string[];
+    controls: string[];
+    fields: Record<string, string>;
+    names: Record<string, string>;
+    signatures: Record<string, { name: string; time: string }>;
+  };
+  /** Previously entered specialty answers retained when a module becomes inactive. */
+  retainedModuleState?: Record<string, unknown>;
+  /** Compatibility mirror of primaryClassification for older readers. */
+  permitType?: string;
+}
+
+export type AnyPermitWorkingState = GeneralWorkWorkingState | PermitWorkingStateV2 | PermitWorkingState;
 
 export interface GeneralWorkSaveRequest {
   id: string;
@@ -93,7 +126,7 @@ export interface StoredDraft {
   createdAt: string;
   updatedAt: string;
   currentRevision: number;
-  workingState: PermitWorkingState | GeneralWorkWorkingState;
+  workingState: AnyPermitWorkingState;
   outboxStatus: string;
 }
 
@@ -140,11 +173,25 @@ export function correctionSaveRequest(
   };
 }
 
+function classificationSetForDraft(draft: PermitDraft) {
+  const code = serverPermitType(draft.kind);
+  const selected = isClassificationCode(code) ? [code] : (["GENERAL_WORK"] as ClassificationCode[]);
+  return resolveClassifications(selected);
+}
+
 function preservedWorkingState(draft: PermitDraft): PermitWorkingState {
+  const set = classificationSetForDraft(draft);
+  const primary = compatibilityPermitType(set);
   const next: PermitWorkingState = {
-    version: 2,
-    permitType: serverPermitType(draft.kind),
+    version: 3,
+    primaryClassification: primary,
+    classifications: set.applicable,
+    activities: [],
     workflowStep: draft.step,
+    otherAreaDescription: draft.otherAreaDescription ?? "",
+    configurationVersion: null,
+    answers: {},
+    permitType: primary,
     moduleState: {
       hazards: draft.hazards,
       controls: draft.controls,
@@ -152,14 +199,30 @@ function preservedWorkingState(draft: PermitDraft): PermitWorkingState {
       names: draft.names,
       signatures: draft.signatures,
     },
+    retainedModuleState: {},
   };
-  const original = draft.sourceWorkingState;
-  if (!original || original.version === 2) {
-    const prior = original?.version === 2 ? original : undefined;
-    const priorModule = prior && typeof prior.moduleState === "object" && prior.moduleState ? prior.moduleState as PermitWorkingState["moduleState"] : undefined;
+  const original = draft.sourceWorkingState as AnyPermitWorkingState | undefined;
+  if (!original || original.version === 2 || original.version === 3) {
+    const prior = original?.version === 2 || original?.version === 3 ? original : undefined;
+    const priorModule = prior && "moduleState" in prior && typeof prior.moduleState === "object" && prior.moduleState
+      ? prior.moduleState as PermitWorkingState["moduleState"]
+      : undefined;
+    const priorRetained = prior && "retainedModuleState" in prior && prior.retainedModuleState
+      && typeof prior.retainedModuleState === "object"
+      ? prior.retainedModuleState
+      : {};
+    const priorAnswers = prior && "answers" in prior && prior.answers && typeof prior.answers === "object"
+      ? stringRecord(prior.answers)
+      : {};
+    const priorActivities = prior && "activities" in prior && Array.isArray(prior.activities)
+      ? prior.activities.filter((item): item is string => typeof item === "string")
+      : [];
     return {
       ...(prior ?? {}),
       ...next,
+      activities: priorActivities,
+      answers: { ...priorAnswers, ...next.answers },
+      retainedModuleState: { ...priorRetained, ...next.retainedModuleState },
       moduleState: {
         ...(priorModule ?? {}),
         hazards: next.moduleState.hazards,
@@ -228,18 +291,26 @@ function signatureRecord(value: unknown): Record<string, { name: string; time: s
   return record;
 }
 
-export function workingStatePreserved(state: { version?: unknown; permitType?: unknown } | null | undefined): boolean {
+export function workingStatePreserved(state: { version?: unknown; permitType?: unknown; primaryClassification?: unknown } | null | undefined): boolean {
   if (state?.version === 1) return false;
-  return !(
-    state?.version === 2
-    && typeof state.permitType === "string"
-    && state.permitType in KIND_FROM_SERVER
-  );
+  if (state?.version === 2) {
+    return !(typeof state.permitType === "string" && state.permitType in KIND_FROM_SERVER);
+  }
+  if (state?.version === 3) {
+    const code = typeof state.primaryClassification === "string"
+      ? state.primaryClassification
+      : typeof state.permitType === "string"
+        ? state.permitType
+        : "";
+    return !isClassificationCode(code);
+  }
+  return true;
 }
 
 export function restoredModuleState(state: StoredDraft["workingState"]): {
   kind: PermitDraft["kind"];
   step: number;
+  otherAreaDescription: string;
   hazards: string[];
   controls: string[];
   fields: Record<string, string>;
@@ -247,12 +318,26 @@ export function restoredModuleState(state: StoredDraft["workingState"]): {
   signatures: Record<string, { name: string; time: string }>;
 } {
   if (workingStatePreserved(state)) {
-    return { kind: "general", step: 0, hazards: [], controls: [], fields: {}, names: {}, signatures: {} };
+    return { kind: "general", step: 0, otherAreaDescription: "", hazards: [], controls: [], fields: {}, names: {}, signatures: {} };
+  }
+  if (state.version === 3) {
+    const primary = state.primaryClassification ?? state.permitType ?? "GENERAL_WORK";
+    return {
+      kind: kindFromServerPermitType(primary),
+      step: state.workflowStep,
+      otherAreaDescription: typeof state.otherAreaDescription === "string" ? state.otherAreaDescription : "",
+      hazards: stringList(state.moduleState?.hazards),
+      controls: stringList(state.moduleState?.controls),
+      fields: stringRecord(state.moduleState?.fields),
+      names: stringRecord(state.moduleState?.names),
+      signatures: signatureRecord(state.moduleState?.signatures),
+    };
   }
   if (state.version === 2) {
     return {
       kind: kindFromServerPermitType(state.permitType),
       step: state.workflowStep,
+      otherAreaDescription: typeof state.otherAreaDescription === "string" ? state.otherAreaDescription : "",
       hazards: stringList(state.moduleState?.hazards),
       controls: stringList(state.moduleState?.controls),
       fields: stringRecord(state.moduleState?.fields),
@@ -263,12 +348,23 @@ export function restoredModuleState(state: StoredDraft["workingState"]): {
   return {
     kind: "general",
     step: typeof state.step === "number" ? state.step : 0,
+    otherAreaDescription: "",
     hazards: stringList(state.hazards),
     controls: stringList(state.controls),
     fields: stringRecord(state.fields),
     names: stringRecord(state.names),
     signatures: signatureRecord(state.signatures),
   };
+}
+
+export function classificationsFromWorkingState(state: AnyPermitWorkingState): ClassificationAssignmentView[] {
+  if (state.version === 3 && Array.isArray(state.classifications) && state.classifications.length > 0) {
+    return state.classifications.filter((item) => isClassificationCode(item.code));
+  }
+  if (state.version === 2 && typeof state.permitType === "string") {
+    return fromLegacyPermitType(state.permitType).applicable;
+  }
+  return fromLegacyPermitType("GENERAL_WORK").applicable;
 }
 
 export function permitDraftFromRecord(record: StoredDraft): PermitDraft {
@@ -280,6 +376,7 @@ export function permitDraftFromRecord(record: StoredDraft): PermitDraft {
     step: state.step,
     area: record.areaName,
     areaId: record.areaId ?? "",
+    otherAreaDescription: state.otherAreaDescription,
     place: record.equipmentTag,
     workOrder: record.workOrder,
     description: record.jobDescription,

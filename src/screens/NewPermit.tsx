@@ -3,6 +3,7 @@ import { contractors } from "../data/mock";
 import { GENERAL_EXCLUSIONS, PERMIT_TYPES, typeRecommendations } from "../permitTypes";
 import { plantClock } from "../plantClock";
 import { areaIdForName, areaPickerMessage, areaSelection, type AreaCatalog } from "../services/areas";
+import { focusSpecifyAreaField, formatAreaLabel, isOtherArea, OTHER_AREA_DESCRIPTION_MAX } from "../services/plantAreas";
 import { PICKER_SEARCH_MINIMUM } from "../services/picker";
 import { catalogLabel } from "../services/catalogLabels";
 import { useAreaCatalog } from "../services/useAreaCatalog";
@@ -12,6 +13,7 @@ import { useIdentity } from "../services/identity";
 import { describePermitSave } from "../services/syncStatus";
 import { draftDocumentTarget, documentActionPlacement } from "../services/permitDocumentActions";
 import { localFailureMessage, logLocalSaveFailure } from "../services/localStore";
+import { readinessFromDraft } from "../services/readinessIssues";
 import { usePermits } from "../state/PermitStore";
 import type { PermitDraft, PermitKind } from "../types";
 import {
@@ -23,12 +25,12 @@ import {
   detailFields,
   issueBlockers,
   preparationGaps,
-  preparationSections,
   kindTitle,
   toggleItem,
 } from "../workflow";
 import { useComposition } from "../components/Composition";
 import { PermitDocumentActions } from "../components/PermitDocumentActions";
+import { EquipmentPicker } from "../components/EquipmentPicker";
 import { Field, Section, TouchSelect } from "../components/ui";
 import { ContextualBack } from "../components/ContextualBack";
 const COMPANIES = contractors.filter((item) => item.name !== "LCY").map((item) => item.name);
@@ -175,7 +177,7 @@ export function NewPermit() {
             {form.permitNumber ? form.permitNumber : form.id ? `LOCAL DRAFT ${localDraftLabel(form.id)}` : "UNSAVED"}
           </div>
           <p>{kindTitle(form.kind)}</p>
-          <p>{form.area || "Area not selected"}</p>
+          <p>{formatAreaLabel(form.area, form.otherAreaDescription) || "Area not selected"}</p>
           <p className="mono">{form.place || "No equipment tag"}</p>
           <p>
             {form.hazards.length} hazards · {form.controls.length} controls
@@ -258,7 +260,7 @@ export function NewPermit() {
                   });
               }}
             >
-              Submit for Review
+              Send prepared Permit
             </button>
           )}
         </div>
@@ -303,20 +305,39 @@ function ScopeStep({
           <span>Permit type</span>
           <div className="readonly-value">{kindTitle(form.kind)}</div>
         </div>
-        <TouchSelect
+          <TouchSelect
           label="Area"
           value={selected}
           placeholder="Select area"
           searchable={areas.length >= PICKER_SEARCH_MINIMUM}
           emptyMessage={areaPickerMessage(catalog)}
           options={areas.map((area) => ({ id: area.id, label: area.name }))}
-          onChange={(id) => patch(areaSelection(areas, id))}
+          onChange={(id) => {
+            const next = areaSelection(areas, id);
+            patch({
+              ...next,
+              otherAreaDescription: isOtherArea(next.area) ? form.otherAreaDescription : "",
+            });
+          }}
         />
         <AreaNote form={form} catalog={catalog} />
-        <label className="form-field">
-          <span>Equipment / tag</span>
-          <input type="text" className="mono-input" value={form.place} onChange={(event) => patch({ place: event.target.value })} />
-        </label>
+        {isOtherArea(form.area) ? (
+          <label className="form-field" htmlFor="specify-area">
+            <span>Specify Area</span>
+            <input
+              id="specify-area"
+              type="text"
+              value={form.otherAreaDescription}
+              maxLength={OTHER_AREA_DESCRIPTION_MAX}
+              onChange={(event) => patch({ otherAreaDescription: event.target.value })}
+              required
+            />
+          </label>
+        ) : null}
+        <EquipmentPicker
+          value={form.place}
+          onChange={(equipmentTag) => patch({ place: equipmentTag })}
+        />
         <label className="form-field">
           <span>Work order</span>
           <input type="text" className="mono-input" value={form.workOrder} onChange={(event) => patch({ workOrder: event.target.value })} />
@@ -570,16 +591,24 @@ function reviewStepFor(gap: string): number {
   return 0;
 }
 
+function openReadinessIssue(onOpen: (step: number) => void, issue: { step: number; targetField?: string }) {
+  onOpen(issue.step);
+  if (issue.targetField === "specify-area") focusSpecifyAreaField();
+}
+
 function ReviewStep({ form, onOpen }: { form: PermitDraft; onOpen: (step: number) => void }) {
   const details = detailFields(form.kind).filter((item) => (form.fields[item.key] ?? "").trim());
   const gaps = preparationGaps(form);
-  const sections = preparationSections(form);
+  const issues = readinessFromDraft(form);
   const first = gaps[0];
   return (
     <div className="review-grid">
       <section className="readiness" aria-label="Review status">
-        {sections.map((section) => (
-          <p key={section.label}><span>{section.label}</span><strong>{section.complete ? "COMPLETE" : "INCOMPLETE"}</strong></p>
+        {issues.map((issue) => (
+          <button key={issue.code} type="button" className={`readiness-row${issue.status === "COMPLETE" ? " is-complete" : ""}`} onClick={() => openReadinessIssue(onOpen, issue)}>
+            <span>{issue.label}</span>
+            <strong>{issue.status === "REQUIRED" ? "REQUIRED" : "COMPLETE"}</strong>
+          </button>
         ))}
         <p><span>People</span><strong>{form.requester.trim() && form.craft.trim() ? "COMPLETE" : "REQUIRED"}</strong></p>
         <p><span>Authorization Readiness</span><strong>{gaps.length === 0 ? "COMPLETE" : "PENDING"}</strong></p>
@@ -593,7 +622,7 @@ function ReviewStep({ form, onOpen }: { form: PermitDraft; onOpen: (step: number
       <Section index="01" title="SCOPE">
         <div className="field-grid">
           <Field label="Permit type" value={kindTitle(form.kind)} />
-          <Field label="Area" value={form.area} />
+          <Field label="Area" value={formatAreaLabel(form.area, form.otherAreaDescription) || "—"} />
           <Field label="Equipment / tag" value={form.place} mono />
           <Field label="Work order" value={form.workOrder} mono />
           <Field label="Describe the work" value={form.description} wide />
@@ -744,8 +773,11 @@ function AuthorizationStep({
       </div>
       <div className="blocker">
         <div className="kicker">PERMIT READINESS</div>
-        {preparationSections(form).map((section) => (
-          <p key={section.label}>{section.label} {section.complete ? "COMPLETE" : "INCOMPLETE"}</p>
+        {readinessFromDraft(form).map((issue) => (
+          <button key={issue.code} type="button" className={`readiness-row${issue.status === "COMPLETE" ? " is-complete" : ""}`} onClick={() => openReadinessIssue(onOpen, issue)}>
+            <span>{issue.label}</span>
+            <strong>{issue.status === "REQUIRED" ? "REQUIRED" : "COMPLETE"}</strong>
+          </button>
         ))}
         {form.lifecycleStatus === "PENDING_REVIEW" ? (
           <p>Pending review. Saved locally. This permit is not authorized for work.</p>
@@ -760,10 +792,10 @@ function AuthorizationStep({
             <p>Plant Link {link === "ready" ? "is ready" : "is offline"}.</p>
             <p>
               {link === "ready"
-                ? "Submitting now saves the review request on this device and synchronizes it while Plant Link is ready."
-                : "Submitting now will save the review request locally. Permit Control will synchronize it automatically when the plant connection returns."}
+                ? "Sending the prepared Permit saves it on this device and synchronizes it while Plant Link is ready. The Permit Authorizer issues it when preparation and sign-off are complete."
+                : "Sending the prepared Permit saves it on this device. Permit Control will synchronize it when the plant connection returns. The Permit Authorizer issues it when preparation and sign-off are complete."}
             </p>
-            <p>Submit for Review does not authorize work.</p>
+            <p>Sending a prepared Permit does not authorize work.</p>
           </>
         )}
         <p>Names recorded here are on this device. They are not authenticated signatures.</p>

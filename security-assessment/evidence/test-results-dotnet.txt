@@ -1,0 +1,7 @@
+﻿Assessment date: 2026-11-11
+Command: dotnet test server\PermitControl.Domain.Tests\PermitControl.Domain.Tests.csproj
+Exit code: 0
+Result: Passed 113, Failed 0, Skipped 0
+Warnings: CS8604 in PermitPdfTests.cs (nullability)
+Demonstrates: Domain PIN policy, capability checks, General Work sync acceptance rules, PDF document composition unit behavior.
+Does not demonstrate: HTTP endpoint authentication, network exposure controls, or database ACL configuration.

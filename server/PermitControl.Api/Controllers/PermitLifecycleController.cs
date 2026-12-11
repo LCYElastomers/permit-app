@@ -27,6 +27,53 @@ public sealed class PermitLifecycleController(IDatabaseAvailability database, IP
     public Task<ActionResult> Submit(Guid id, [FromBody] LifecycleRequest request, CancellationToken cancellationToken) =>
         Act(() => directory.SubmitAsync(Token(), id, request.DeviceId, cancellationToken));
 
+    [HttpPost("{id:guid}/issue")]
+    public Task<ActionResult> Issue(Guid id, [FromBody] PinLifecycleRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.IssueAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+
+    [HttpPost("{id:guid}/equipment-owner")]
+    public Task<ActionResult> AssignEquipmentOwner(Guid id, [FromBody] AssigneeRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.AssignEquipmentOwnerAsync(Token(), id, request.AssigneeId, cancellationToken));
+
+    [HttpPost("{id:guid}/equipment-owner/acknowledge")]
+    public Task<ActionResult> AcknowledgeEquipment(Guid id, [FromBody] PinLifecycleRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.AcknowledgeEquipmentAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+
+    [HttpPost("{id:guid}/reauthorize")]
+    public Task<ActionResult> Reauthorize(Guid id, [FromBody] PinLifecycleRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.ReauthorizeAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+
+    [HttpPost("{id:guid}/suspend")]
+    public Task<ActionResult> Suspend(Guid id, [FromBody] SuspendPermitRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.SuspendPermitAsync(Token(), id, request.Reason, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+
+    [HttpPost("{id:guid}/closeout/sign")]
+    public Task<ActionResult> SignCloseout(Guid id, [FromBody] CloseoutSignRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.SignCloseoutAsync(Token(), id, request.Role, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+
+    [HttpPost("{id:guid}/close")]
+    public Task<ActionResult> Close(Guid id, [FromBody] ClosePermitRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.ClosePermitAsync(Token(), id, request.Checklist, request.Notes, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+
+    [HttpPost("{id:guid}/copy")]
+    public async Task<ActionResult> Copy(Guid id, CancellationToken cancellationToken)
+    {
+        if (!database.IsConfigured) return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "database-not-configured" });
+        try
+        {
+            var (error, permitId) = await directory.CopyForNewWorkAsync(Token(), id, cancellationToken);
+            return error is not null ? Status(error) : Ok(new { permitId });
+        }
+        catch (DirectoryRejected rejected)
+        {
+            return Status(rejected.Code);
+        }
+    }
+
+    [HttpPost("{id:guid}/review")]
+    public Task<ActionResult> Review(Guid id, [FromBody] PinLifecycleRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.MarkReviewedAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+
     [HttpPost("{id:guid}/authorize")]
     public Task<ActionResult> Authorize(Guid id, [FromBody] PinLifecycleRequest request, CancellationToken cancellationToken) =>
         Act(() => directory.AuthorizeAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, cancellationToken));
@@ -42,6 +89,38 @@ public sealed class PermitLifecycleController(IDatabaseAvailability database, IP
     [HttpPost("{id:guid}/withdraw-authorization")]
     public Task<ActionResult> WithdrawAuthorization(Guid id, [FromBody] WithdrawAuthorizationRequest request, CancellationToken cancellationToken) =>
         Act(() => directory.WithdrawAuthorizationAsync(Token(), id, request.Pin, request.Revision, request.Reason, request.Comments, request.DeviceId, cancellationToken));
+
+    [HttpPost("{id:guid}/readiness")]
+    public async Task<ActionResult<PermitLifecycleView>> CorrectReadiness(Guid id, [FromBody] ReadinessCorrectionRequest request, CancellationToken cancellationToken)
+    {
+        if (!database.IsConfigured) return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "database-not-configured" });
+        try
+        {
+            var fields = request.Fields?.Select(item => new ReadinessFieldEdit(item.Name, item.Value)).ToArray();
+            var error = await directory.CorrectReadinessAsync(Token(), id, request.Code, request.Value, request.AssigneeId, request.AcknowledgeAuthorization, request.DeviceId, fields, cancellationToken);
+            if (error is not null) return Status(error);
+            var permit = await directory.GetPermitAsync(id, cancellationToken);
+            return permit is null ? NotFound(new { error = "permit-not-found" }) : Ok(permit);
+        }
+        catch (DirectoryRejected rejected)
+        {
+            return Status(rejected.Code);
+        }
+    }
+
+    [HttpGet("/api/v1/users/eligible")]
+    public async Task<ActionResult<IReadOnlyList<EligibleAssignee>>> Eligible(string qualification, CancellationToken cancellationToken)
+    {
+        if (!database.IsConfigured) return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "database-not-configured" });
+        try
+        {
+            return Ok(await directory.EligibleAssigneesAsync(Token(), qualification, cancellationToken));
+        }
+        catch (DirectoryRejected rejected)
+        {
+            return Status(rejected.Code);
+        }
+    }
 
     [HttpPost("{id:guid}/activate")]
     public Task<ActionResult> Activate(Guid id, [FromBody] ActivateRequest request, CancellationToken cancellationToken) =>
@@ -76,3 +155,9 @@ public sealed record RevisionRequest(int Revision, Guid? DeviceId);
 public sealed record PinLifecycleRequest(string Pin, int Revision, Guid? DeviceId);
 public sealed record ActivateRequest(string Pin, int Revision, string? ActingRole, Guid? DeviceId);
 public sealed record WithdrawAuthorizationRequest(string Pin, int Revision, string? Reason, string? Comments, Guid? DeviceId);
+public sealed record AssigneeRequest(Guid AssigneeId);
+public sealed record SuspendPermitRequest(string Reason, string Pin, int Revision, Guid? DeviceId);
+public sealed record CloseoutSignRequest(string Role, string Pin, int Revision, Guid? DeviceId);
+public sealed record ClosePermitRequest(IReadOnlyList<CloseoutAnswer> Checklist, string? Notes, string Pin, int Revision, Guid? DeviceId);
+public sealed record ReadinessFieldRequest(string Name, string? Value);
+public sealed record ReadinessCorrectionRequest(string Code, string? Value, Guid? AssigneeId, bool AcknowledgeAuthorization, Guid? DeviceId, IReadOnlyList<ReadinessFieldRequest>? Fields = null);

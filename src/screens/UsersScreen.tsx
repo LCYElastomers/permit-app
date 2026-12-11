@@ -47,6 +47,7 @@ const QUALIFICATIONS: { code: string; label: string }[] = [
 
 type UserTab = "profile" | "access" | "qualifications" | "security";
 type Notice = { title: string; body: string } | null;
+type SaveNotice = { kind: "created"; name: string; code: string } | { kind: "updated"; name: string } | null;
 
 const blank = (): PlantUser => ({
   id: "",
@@ -104,7 +105,7 @@ export function UsersScreen({ embedded = false, focus = "directory" }: { embedde
   const [creating, setCreating] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const [loaded, setLoaded] = useState(false);
-  const [savedNote, setSavedNote] = useState("");
+  const [saveNotice, setSaveNotice] = useState<SaveNotice>(null);
   const allowed = canPerform(identity.user, "ADMIN");
   const openingTab: UserTab = focus === "roles" ? "access" : focus === "qualifications" ? "qualifications" : "profile";
 
@@ -147,7 +148,7 @@ export function UsersScreen({ embedded = false, focus = "directory" }: { embedde
         {embedded && focus === "qualifications" ? <p className="admin-inline-note">Open a person to record specialty qualifications a rule can require.</p> : null}
         <div className="admin-list-tools">
           <AdminField label="Search" width="standard">
-            <input value={search} onChange={(event) => setSearch(event.target.value)} />
+            <input value={search} placeholder="Name, Permit Control ID, or Windows account" onChange={(event) => setSearch(event.target.value)} />
           </AdminField>
           <AdminField label="Status" width="small">
             <select value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)}>
@@ -156,12 +157,20 @@ export function UsersScreen({ embedded = false, focus = "directory" }: { embedde
               <option value="disabled">Disabled</option>
             </select>
           </AdminField>
-          <AdminButton variant="primary" onClick={() => { setCreating(true); setSelectedId(null); setSavedNote(""); }}>New user</AdminButton>
+          <AdminButton variant="primary" onClick={() => { setCreating(true); setSelectedId(null); setSaveNotice(null); }}>New user</AdminButton>
         </div>
-        {savedNote ? <p className="admin-inline-note">{savedNote}</p> : null}
+        {saveNotice?.kind === "created" ? (
+          <div className="admin-created" role="status">
+            <div className="kicker">USER CREATED</div>
+            <strong>{saveNotice.name}</strong>
+            <div className="kicker">PERMIT CONTROL ID</div>
+            <span className="mono">{saveNotice.code}</span>
+          </div>
+        ) : null}
+        {saveNotice?.kind === "updated" ? <p className="admin-inline-note">{saveNotice.name} saved.</p> : null}
         {notice && !openEditor ? <AdminError title={notice.title} onRetry={() => void load().catch(() => undefined)}>{notice.body}</AdminError> : null}
         {loaded && users.length === 0 ? (
-          <AdminEmptyState title="NO PEOPLE MATCH" action={<AdminButton variant="primary" onClick={() => { setCreating(true); setSelectedId(null); }}>New user</AdminButton>}>
+          <AdminEmptyState title="NO PEOPLE MATCH" action={<AdminButton variant="primary" onClick={() => { setCreating(true); setSelectedId(null); setSaveNotice(null); }}>New user</AdminButton>}>
             Adjust the search or add the first account for this plant.
           </AdminEmptyState>
         ) : (
@@ -187,10 +196,12 @@ export function UsersScreen({ embedded = false, focus = "directory" }: { embedde
             onPrevious={index > 0 ? () => setSelectedId(users[index - 1].id) : undefined}
             onNext={index >= 0 && index < users.length - 1 ? () => setSelectedId(users[index + 1].id) : undefined}
             onClose={() => { setCreating(false); setSelectedId(null); }}
-            onSaved={async (saved) => {
+            onSaved={async (saved, created) => {
               setCreating(false);
               setSelectedId(null);
-              setSavedNote(`${saved.displayName || "User"} saved.`);
+              setSaveNotice(created
+                ? { kind: "created", name: saved.displayName, code: saved.permitUserCode }
+                : { kind: "updated", name: saved.displayName || "User" });
               await load();
             }}
           />
@@ -217,7 +228,7 @@ function UserEditor({
   onPrevious?: () => void;
   onNext?: () => void;
   onClose: () => void;
-  onSaved: (user: PlantUser) => Promise<void>;
+  onSaved: (user: PlantUser, created: boolean) => Promise<void>;
 }) {
   const [draft, setDraft] = useState(user);
   const [enabled, setEnabled] = useState(user.enabled);
@@ -266,7 +277,7 @@ function UserEditor({
       setPin("");
       setAdded([]);
       document.body.dataset.adminRestore = `admin-user-${userId}`;
-      await onSaved(saved.id ? saved : { ...draft, id: userId });
+      await onSaved(saved.id ? saved : { ...draft, id: userId }, !draft.id);
     } catch (error) {
       setPin("");
       fail(error, "USER NOT SAVED", "Permit Control could not save this user.");
@@ -313,10 +324,13 @@ function UserEditor({
       </div>
       {active === "profile" ? (
         <div role="tabpanel">
+          <dl className="admin-facts">
+            <div>
+              <dt>Permit Control ID</dt>
+              <dd className={draft.id ? "mono" : undefined}>{draft.id ? draft.permitUserCode : "Automatically assigned when user is created."}</dd>
+            </div>
+          </dl>
           <AdminFieldGroup>
-            <AdminField label="Permit Control ID" width="medium" help={draft.id ? "Assigned by Permit Control and kept with the account." : "Assigned when the account is created."}>
-              <input value={draft.permitUserCode} readOnly />
-            </AdminField>
             <AdminField label="Display name" width="standard"><input value={draft.displayName} onChange={(event) => patch({ displayName: event.target.value })} /></AdminField>
             <AdminField label="Windows username" width="medium"><input value={draft.windowsUsername} onChange={(event) => patch({ windowsUsername: event.target.value })} /></AdminField>
             <AdminField label="Windows domain" width="medium"><input value={draft.windowsDomain ?? ""} onChange={(event) => patch({ windowsDomain: event.target.value })} /></AdminField>

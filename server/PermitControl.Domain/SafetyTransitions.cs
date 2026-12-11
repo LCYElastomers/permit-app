@@ -112,9 +112,11 @@ public sealed class PermitSyncState
     {
         PermitEventType.SUBMITTED => PermitStatus.PENDING_REVIEW,
         PermitEventType.AUTHORIZED or PermitEventType.ACCEPTED => PermitStatus.AUTHORIZED,
-        PermitEventType.ACTIVATED => PermitStatus.ACTIVE,
-        PermitEventType.SUSPENDED => PermitStatus.SUSPENDED,
+        PermitEventType.ACTIVATED or PermitEventType.PERMIT_ACTIVATED or PermitEventType.PERMIT_ISSUED => PermitStatus.ACTIVE,
+        PermitEventType.SUSPENDED or PermitEventType.PERMIT_SUSPENDED => PermitStatus.SUSPENDED,
         PermitEventType.REAUTHORIZED => current == PermitStatus.SUSPENDED ? PermitStatus.AUTHORIZED : current,
+        PermitEventType.PERMIT_REAUTHORIZED => current == PermitStatus.SUSPENDED ? PermitStatus.ACTIVE : current,
+        PermitEventType.PERMIT_CLOSED => PermitStatus.CLOSED,
         PermitEventType.PERMIT_RETURNED_FOR_CORRECTION or PermitEventType.PERMIT_AUTHORIZATION_WITHDRAWN => PermitStatus.PENDING_REVIEW,
         PermitEventType.CLOSED => PermitStatus.CLOSED,
         _ => current,

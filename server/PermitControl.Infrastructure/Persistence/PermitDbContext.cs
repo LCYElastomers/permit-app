@@ -34,6 +34,7 @@ public sealed class PermitDbContext(DbContextOptions<PermitDbContext> options) :
     public DbSet<PermitExtension> PermitExtensions => Set<PermitExtension>();
     public DbSet<PermitReauthorization> PermitReauthorizations => Set<PermitReauthorization>();
     public DbSet<PermitClosure> PermitClosures => Set<PermitClosure>();
+    public DbSet<PermitCloseoutItem> PermitCloseoutItems => Set<PermitCloseoutItem>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
     public DbSet<Device> Devices => Set<Device>();
     public DbSet<SyncEvent> SyncEvents => Set<SyncEvent>();
@@ -51,6 +52,12 @@ public sealed class PermitDbContext(DbContextOptions<PermitDbContext> options) :
     public DbSet<FormPublication> FormPublications => Set<FormPublication>();
     public DbSet<PermitRule> PermitRules => Set<PermitRule>();
     public DbSet<ConfigurationAudit> ConfigurationAudits => Set<ConfigurationAudit>();
+    public DbSet<ClassificationDefinition> ClassificationDefinitions => Set<ClassificationDefinition>();
+    public DbSet<PermitClassification> PermitClassifications => Set<PermitClassification>();
+    public DbSet<OpfEquipment> OpfEquipment => Set<OpfEquipment>();
+    public DbSet<OpfEquipmentIntegrationStatus> OpfEquipmentIntegrationStatuses => Set<OpfEquipmentIntegrationStatus>();
+    public DbSet<OpfEquipmentSyncRun> OpfEquipmentSyncRuns => Set<OpfEquipmentSyncRun>();
+    public DbSet<OpfEquipmentCommand> OpfEquipmentCommands => Set<OpfEquipmentCommand>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

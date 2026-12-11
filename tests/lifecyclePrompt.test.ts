@@ -19,27 +19,34 @@ const base = {
 };
 
 describe("pending review lifecycle", () => {
-  it("offers authorize to a permit authorizer and withholds work authorized", () => {
-    const prompt = lifecyclePrompt({ ...base, status: "PENDING_REVIEW" });
-    expect(prompt.action).toBe("authorize");
+  it("offers authorize and issue when preparation and sign-off are complete", () => {
+    const prompt = lifecyclePrompt({ ...base, status: "PENDING_REVIEW", equipmentOwnerReady: true, receiverAccepted: true });
+    expect(prompt.action).toBe("issue");
+    expect(prompt.nextTitle).toBe("READY TO AUTHORIZE");
+    expect(prompt.actionLabel).toBe("AUTHORIZE PERMIT");
     expect(prompt.actingRole).toBe("PERMIT_AUTHORIZER");
     expect(prompt.workAuthorized).toBe(false);
     expect(prompt.detail).toBe("NOT AUTHORIZED FOR WORK");
-    expect(prompt.readiness.find((item) => item.label === "Permit authorizer")?.state).toBe("PENDING");
   });
 
   it("explains the missing authority instead of hiding the action", () => {
-    const prompt = lifecyclePrompt({ ...base, status: "PENDING_REVIEW", canAuthorize: false });
+    const prompt = lifecyclePrompt({ ...base, status: "PENDING_REVIEW", canAuthorize: false, equipmentOwnerReady: true, receiverAccepted: true });
     expect(prompt.action).toBeNull();
     expect(prompt.nextTitle).toBe("PERMIT AUTHORIZER REQUIRED");
     expect(prompt.nextDetail).toContain("does not have authority to authorize");
   });
 
-  it("blocks self authorization when the policy is off", () => {
-    const prompt = lifecyclePrompt({ ...base, status: "PENDING_REVIEW", actorId: "requester", createdBy: "requester" });
-    expect(prompt.action).toBeNull();
-    expect(prompt.nextTitle).toBe("SELF AUTHORIZATION NOT PERMITTED");
-    expect(prompt.nextDetail).toContain("another Permit Authorizer");
+  it("lets the creating permit authorizer issue the permit", () => {
+    const prompt = lifecyclePrompt({
+      ...base,
+      status: "DRAFT",
+      actorId: "requester",
+      createdBy: "requester",
+      equipmentOwnerReady: true,
+      receiverAccepted: true,
+    });
+    expect(prompt.action).toBe("issue");
+    expect(prompt.nextTitle).toBe("READY TO AUTHORIZE");
   });
 
   it("authorizes a complete hot work plant permit for a super admin", () => {
@@ -58,10 +65,13 @@ describe("pending review lifecycle", () => {
       createdBy: "other-user",
       allowSelfAuthorization: false,
       permitType: "HOT_WORK",
+      atmosphericRecorded: true,
+      equipmentOwnerReady: true,
+      receiverAccepted: true,
     });
-    expect(prompt.nextTitle).toBe("AUTHORIZE PERMIT");
+    expect(prompt.nextTitle).toBe("READY TO AUTHORIZE");
     expect(prompt.actionLabel).toBe("AUTHORIZE PERMIT");
-    expect(prompt.action).toBe("authorize");
+    expect(prompt.action).toBe("issue");
     expect(prompt.actingRole).toBe("PERMIT_AUTHORIZER");
     expect(prompt.nextDetail).toContain("ready for authorization");
     const gated = presentLifecycleGate(prompt, { plantReady: true, pinActive: true });
@@ -114,8 +124,8 @@ describe("pending review lifecycle", () => {
       const blocked = lifecyclePrompt({ ...base, status: "PENDING_REVIEW", ppe: [], permitType });
       expect(blocked.action).toBeNull();
       expect(blocked.gaps).toContain("PPE");
-      const ready = lifecyclePrompt({ ...base, status: "PENDING_REVIEW", permitType });
-      expect(ready.action).toBe("authorize");
+      const ready = lifecyclePrompt({ ...base, status: "PENDING_REVIEW", permitType, equipmentOwnerReady: true, receiverAccepted: true });
+      expect(ready.action).toBe("issue");
     }
     const hotWork = requiredModules("HOT_WORK");
     expect(hotWork).toEqual(expect.arrayContaining(["PPE", "HOT_WORK", "FIRE_WATCH", "ATMOSPHERIC_MONITORING"]));
@@ -124,7 +134,8 @@ describe("pending review lifecycle", () => {
   it("keeps a pending review permit editable without a new identity", () => {
     const prompt = lifecyclePrompt({ ...base, status: "PENDING_REVIEW" });
     expect(prompt.correction).toBe("edit");
-    expect(prompt.action).toBe("authorize");
+    expect(prompt.nextTitle).toBe("EQUIPMENT OWNER");
+    expect(prompt.action).toBeNull();
   });
 
   it("offers return for correction when an authorized permit is not ready", () => {

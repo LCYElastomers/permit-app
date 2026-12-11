@@ -124,6 +124,14 @@ export interface Permit {
     allowSelfAuthorization?: boolean;
     approvals: { actingRole: string; displayName: string; permitUserCode: string; jobTitle: string | null; at: string | null; decision?: string | null; revision?: number | null; userId?: string | null }[];
     authorizationHistory?: { revision: number; action: string; displayName: string; at: string | null; permitUserCode: string | null; userId: string | null; reason?: string | null }[];
+    adminReviewState?: string;
+    equipmentOwner?: string | null;
+    permitReceiver?: string | null;
+    otherAreaDescription?: string | null;
+    areaName?: string | null;
+    atmosphericRecorded?: boolean;
+    assignments?: { qualification: string; displayName: string }[];
+    atmosphereFacts?: { name: string; label: string; value: string }[];
   };
 }
 
@@ -134,6 +142,7 @@ export interface PermitDraft {
   step: number;
   area: string;
   areaId: string;
+  otherAreaDescription: string;
   place: string;
   workOrder: string;
   description: string;

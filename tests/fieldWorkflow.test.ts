@@ -51,7 +51,9 @@ describe("area picker", () => {
     expect(css).toContain(".picker-sheet.composition-portrait .picker-option,\n.picker-sheet.composition-landscape .picker-option { min-height: 48px; font-size: 16px; }");
     expect(css).not.toContain(".picker-panel {\n  display: flex;\n  flex-direction: column;\n  width: min(640px, 100%);\n  max-height: 100%;");
     expect(permit).not.toContain("disabled={catalog.status");
-    expect(permit).toContain("onChange={(id) => patch(areaSelection(areas, id))}");
+    expect(permit).toContain("areaSelection(areas, id)");
+    expect(permit).toContain("Specify Area");
+    expect(permit).toContain("isOtherArea");
   });
 
   it("keeps cached area ids available while Plant Link is offline", () => {

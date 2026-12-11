@@ -1,0 +1,9 @@
+﻿Assessment date: 2026-11-11
+Command: dotnet list server\PermitControl.Api\PermitControl.Api.csproj package --vulnerable --include-transitive
+Exit code: 0
+Vulnerable package: System.Security.Cryptography.Pkcs 8.0.1
+Severity: High (GHSA-846f-f764-76mx) and Moderate (GHSA-2fmv-rv2c-59x7)
+Dependency path evidence: Present transitively via Infrastructure package graph that also includes PDFsharp 6.2.1
+Reachability: Unable to verify exploitability against Permit Control PDF export without dedicated advisory analysis and runtime PoC (not performed).
+Validation status: Potential
+Recommended: Confirm fixed package version, upgrade PDFsharp/transitive graph, re-run dotnet list package --vulnerable.

@@ -4,11 +4,13 @@ Classification, modules, and lifecycle status are different facts.
 
 ## Classification
 
-`PermitType` says what kind of permit this is:
+A permit may carry **multiple** specialty classifications. Structured rows in `permit_classifications` are authoritative. `permits.PermitType` stores the **primary** classification (lowest configured `DisplayOrder` among specialties; otherwise `GENERAL_WORK`) for compatibility.
 
-`GENERAL_WORK`, `HOT_WORK`, `CONFINED_SPACE`, `OPENING_BLINDING`, `EXCAVATION`, `LIVE_ELECTRICAL`.
+Codes: `GENERAL_WORK`, `HOT_WORK`, `CONFINED_SPACE`, `OPENING_BLINDING`, `EXCAVATION`, `LIVE_ELECTRICAL`.
 
-The human number (`PTW-2026-00142`) does not encode the type. The type is a column.
+There is no `COMBINED_WORK` code. The human-facing title is derived from ordered specialty fragments (for example `HOT WORK / CONFINED SPACE PERMIT`). Ordering is configured in `classification_definitions`, not by checkbox selection order.
+
+The human number (`PTW-2026-00142`) does not encode classification.
 
 ## Modules
 

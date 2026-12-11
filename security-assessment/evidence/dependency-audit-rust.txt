@@ -1,0 +1,5 @@
+﻿Assessment date: 2026-11-11
+Command: cargo audit
+Result: Tool not installed (cargo: no such command: audit)
+Recommended install (documented only, not performed): cargo install cargo-audit
+Recommended command: cargo audit --file src-tauri/Cargo.lock

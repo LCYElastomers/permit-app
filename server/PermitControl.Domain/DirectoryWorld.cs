@@ -22,9 +22,17 @@ public sealed class DirectoryWorld
     public List<PermitApproval> Approvals { get; } = [];
     public List<PermitEvent> Events { get; } = [];
     public List<PermitHazard> Hazards { get; } = [];
+    public List<PermitControlRecord> Controls { get; } = [];
     public List<PermitPpe> Ppe { get; } = [];
+    public List<PermitParticipant> Participants { get; } = [];
+    public List<AtmosphericTest> Tests { get; } = [];
     public List<PermitRevision> Revisions { get; } = [];
     public List<PermitModule> Modules { get; } = [];
+    public List<PermitModuleFact> ModuleFacts { get; } = [];
+    public List<PermitCloseoutItem> CloseoutItems { get; } = [];
+    public List<PermitClosure> Closures { get; } = [];
+    public List<PermitSuspension> Suspensions { get; } = [];
+    public List<Area> Areas { get; } = [];
     public bool AllowSelfAuthorization { get; set; }
     public int LastUserCode { get; set; } = 8;
 
@@ -35,6 +43,13 @@ public sealed class DirectoryWorld
         world.Users.AddRange(DirectorySeed.Users());
         world.Membership.AddRange(DirectorySeed.Membership());
         world.Credentials.AddRange(DirectorySeed.Credentials());
+        world.Areas.AddRange(PlantAreas.Confirmed.Select(item => new Area
+        {
+            Id = item.Id,
+            Name = item.Name,
+            Enabled = true,
+            DisplayOrder = item.DisplayOrder,
+        }));
         return world;
     }
 
@@ -103,6 +118,77 @@ public sealed class DirectoryWorld
     public string? Submit(Guid permitId, Guid actorId, DateTimeOffset now, Guid? deviceId = null) =>
         Apply(LifecycleCommands.Submit(Permit(permitId), User(actorId), RolesOf(actorId), Hazards.Count(item => item.PermitId == permitId), now, deviceId));
 
+    public string? Issue(Guid permitId, Guid actorId, string pin, int revision, DateTimeOffset now, bool atmosphereReady = true, Guid? deviceId = null)
+    {
+        var permit = Permit(permitId);
+        var areaName = permit.AreaId is Guid areaId
+            ? Areas.FirstOrDefault(item => item.Id == areaId)?.Name
+            : null;
+        var qualified = CurrentQualifications(permitId, now);
+        return Apply(PlantWorkflow.Issue(
+            permit,
+            User(actorId),
+            Credential(actorId),
+            RolesOf(actorId),
+            Approvals.Where(item => item.PermitId == permitId).ToList(),
+            Modules.Where(item => item.PermitId == permitId).Select(item => item.Kind).ToArray(),
+            qualified,
+            areaName,
+            Hazards.Count(item => item.PermitId == permitId),
+            Controls.Count(item => item.PermitId == permitId),
+            Ppe.Count(item => item.PermitId == permitId),
+            atmosphereReady,
+            pin,
+            revision,
+            now,
+            hasher,
+            deviceId));
+    }
+
+    public string? AssignEquipmentOwner(Guid permitId, Guid assigneeId, Guid actorId, DateTimeOffset now) =>
+        Apply(PlantWorkflow.AssignEquipmentOwner(Permit(permitId), User(assigneeId), User(actorId), RolesOf(actorId), now));
+
+    public string? AcknowledgeEquipment(Guid permitId, Guid actorId, string pin, int revision, DateTimeOffset now, Guid? deviceId = null) =>
+        Apply(PlantWorkflow.AcknowledgeEquipment(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), Participants.Where(item => item.PermitId == permitId).ToList(), pin, revision, now, hasher, deviceId));
+
+    public string? Reauthorize(Guid permitId, Guid actorId, string pin, int revision, DateTimeOffset now, Guid? deviceId = null) =>
+        Apply(PlantWorkflow.Reauthorize(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), pin, revision, now, hasher, deviceId));
+
+    public string? Suspend(Guid permitId, Guid actorId, string reason, string pin, int revision, DateTimeOffset now, Guid? deviceId = null) =>
+        Apply(PlantWorkflow.Suspend(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), reason, pin, revision, now, hasher, deviceId));
+
+    public string? SignCloseout(Guid permitId, Guid actorId, string role, string pin, int revision, DateTimeOffset now, Guid? deviceId = null) =>
+        Apply(PlantWorkflow.SignCloseout(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), Participants.Where(item => item.PermitId == permitId).ToList(), role, pin, revision, now, hasher, deviceId));
+
+    public string? Close(Guid permitId, Guid actorId, IReadOnlyDictionary<string, (bool Completed, bool NotApplicable)> checklist, string? notes, string pin, int revision, DateTimeOffset now, Guid? deviceId = null) =>
+        Apply(PlantWorkflow.Close(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), Approvals.Where(item => item.PermitId == permitId).ToList(), checklist, notes, pin, revision, now, hasher, deviceId));
+
+    public string? MarkReviewed(Guid permitId, Guid actorId, string pin, int revision, DateTimeOffset now, Guid? deviceId = null) =>
+        Apply(PlantWorkflow.MarkReviewed(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), pin, revision, now, hasher, deviceId));
+
+    public Permit? CopyForNewWork(Guid permitId, string permitNumber, Guid actorId, DateTimeOffset now)
+    {
+        var result = PlantWorkflow.CopyForNewWork(
+            Permit(permitId),
+            permitNumber,
+            User(actorId),
+            RolesOf(actorId),
+            Hazards.Where(item => item.PermitId == permitId).ToList(),
+            Controls.Where(item => item.PermitId == permitId).ToList(),
+            Ppe.Where(item => item.PermitId == permitId).ToList(),
+            now);
+        Apply(result);
+        return result.Copied;
+    }
+
+    private QualificationType[] CurrentQualifications(Guid permitId, DateTimeOffset now)
+    {
+        var people = Participants.Where(item => item.PermitId == permitId && item.UserId is not null).Select(item => item.UserId!.Value).ToHashSet();
+        return Qualifications.Where(item => people.Contains(item.UserId) && item.Enabled && (item.ExpirationDate is null || item.ExpirationDate > now) && (item.EffectiveDate is null || item.EffectiveDate <= now))
+            .Select(item => item.QualificationType)
+            .ToArray();
+    }
+
     public string? Authorize(Guid permitId, Guid actorId, string pin, int revision, DateTimeOffset now, Guid? deviceId = null) =>
         Apply(LifecycleCommands.Authorize(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), Approvals.Where(item => item.PermitId == permitId).ToList(), Hazards.Count(item => item.PermitId == permitId), Ppe.Count(item => item.PermitId == permitId), AllowSelfAuthorization, pin, revision, now, hasher, deviceId));
 
@@ -134,6 +220,21 @@ public sealed class DirectoryWorld
             hasher,
             deviceId,
             Events.Where(item => item.PermitId == permitId).ToList()));
+    }
+
+    public string? CorrectReadiness(Guid permitId, string code, string? value, Guid? assigneeId, bool acknowledge, Guid actorId, DateTimeOffset now, Guid? deviceId = null, IReadOnlyList<(string Name, string? Value)>? fields = null)
+    {
+        var target = ReadinessCatalog.Find(code);
+        var assignee = assigneeId is null ? null : Users.FirstOrDefault(item => item.Id == assigneeId);
+        var qualified = assignee is not null && target?.Qualification is not null && Qualifications.Any(item =>
+            item.UserId == assignee.Id
+            && item.Enabled
+            && item.QualificationType.ToString() == target.Qualification
+            && (item.ExpirationDate is null || item.ExpirationDate > now)
+            && (item.EffectiveDate is null || item.EffectiveDate <= now));
+        var existing = ModuleFacts.Where(item => item.PermitId == permitId && item.ModuleKind == PermitModuleKind.ATMOSPHERIC_MONITORING).ToList();
+        var result = ReadinessCommands.Apply(Permit(permitId), code, value, assignee, qualified, acknowledge, User(actorId), RolesOf(actorId), now, deviceId, fields, existing);
+        return Apply(result);
     }
 
     public string? WithdrawAuthorization(Guid permitId, Guid actorId, string pin, int revision, string? reason, string? comments, DateTimeOffset now, Guid? deviceId = null) =>
@@ -303,9 +404,23 @@ public sealed class DirectoryWorld
             foreach (var item in result.Forget) History.Remove(item);
         }
 
+        if (result.Error is not null) return result.Error;
         if (result.Approval is not null) Approvals.Add(result.Approval);
         if (result.Event is not null) Events.Add(result.Event);
         if (result.Revision is not null) Revisions.Add(result.Revision);
+        if (result.Hazard is not null) Hazards.Add(result.Hazard);
+        if (result.Control is not null) Controls.Add(result.Control);
+        if (result.AddedPpe is not null) Ppe.Add(result.AddedPpe);
+        if (result.Participant is not null) Participants.Add(result.Participant);
+        if (result.Atmosphere is not null) Tests.Add(result.Atmosphere);
+        if (result.ModuleFacts is not null) ModuleFacts.AddRange(result.ModuleFacts);
+        if (result.Closure is not null) Closures.Add(result.Closure);
+        if (result.CloseoutItems is not null) CloseoutItems.AddRange(result.CloseoutItems);
+        if (result.Suspension is not null) Suspensions.Add(result.Suspension);
+        if (result.Copied is not null) Permits.Add(result.Copied);
+        if (result.CopiedHazards is not null) Hazards.AddRange(result.CopiedHazards);
+        if (result.CopiedControls is not null) Controls.AddRange(result.CopiedControls);
+        if (result.CopiedPpe is not null) Ppe.AddRange(result.CopiedPpe);
         return result.Error;
     }
 

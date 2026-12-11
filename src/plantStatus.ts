@@ -58,6 +58,8 @@ export interface PlantSnapshot {
   active: number;
   pending: number;
   suspended: number;
+  closed: number;
+  review: number;
   expiring: number;
   closedToday: number;
   issuedToday: number;
@@ -73,6 +75,8 @@ export function plantSnapshot(permits: Permit[], nowHm: string): PlantSnapshot {
     active: live.length,
     pending: permits.filter((permit) => permit.status === "pending").length,
     suspended: permits.filter((permit) => permit.status === "suspended").length,
+    closed: permits.filter((permit) => permit.status === "closed").length,
+    review: permits.filter((permit) => permit.plantRecord?.adminReviewState === "AWAITING_REVIEW").length,
     expiring: live.filter((permit) => expiryState(permit.expires, nowHm) !== "ok").length,
     closedToday: permits.filter((permit) => permit.status === "closed" && permit.closed === TODAY_LABEL).length,
     issuedToday: permits.filter((permit) => permit.issuedKey === TODAY_KEY).length,
@@ -143,15 +147,14 @@ export function attentionItems(permits: Permit[], nowHm: string): AttentionItem[
     .sort((a, b) => (waitMinutes(b, nowHm) ?? 0) - (waitMinutes(a, nowHm) ?? 0));
 
   for (const permit of pending) {
-    const waited = waitMinutes(permit, nowHm);
     items.push({
       id: permit.id,
       tone: "warn",
-      kicker: "AWAITING AUTHORIZATION",
+      kicker: "NOT ISSUED",
       kind: kindTitle(permit.kind),
       place: `${permit.area} / ${placeOf(permit)}`,
       summary: permit.work,
-      meta: waited !== null && waited >= 0 ? `Pending authorization for ${waited} minutes` : "Pending authorization",
+      meta: "Work is not authorized",
     });
   }
 
@@ -166,13 +169,33 @@ export interface AreaLoad {
   suspended: number;
 }
 
-const AREA_ORDER = ["Unit 1", "Unit 2", "Tank Farm", "Wastewater", "Utilities", "Dock", "Flare", "Warehouse"];
+const AREA_ORDER = [
+  "100",
+  "200",
+  "300",
+  "400",
+  "500",
+  "600",
+  "700",
+  "800",
+  "900",
+  "Plant Admin",
+  "Reaction Lab",
+  "QC Lab",
+  "West Admin",
+  "Product Warehouse",
+  "Other",
+];
+
+function catalogAreaName(permit: Permit): string {
+  return permit.plantRecord?.areaName || permit.area.split(" · ")[0] || permit.area;
+}
 
 export function areaLoads(permits: Permit[], nowHm: string): AreaLoad[] {
-  const names = AREA_ORDER.filter((area) => permits.some((permit) => permit.area === area && permit.status !== "closed" && permit.status !== "expired"));
+  const names = AREA_ORDER.filter((area) => permits.some((permit) => catalogAreaName(permit) === area && permit.status !== "closed" && permit.status !== "expired"));
   return names
     .map((area) => {
-      const rows = permits.filter((permit) => permit.area === area);
+      const rows = permits.filter((permit) => catalogAreaName(permit) === area);
       const live = rows.filter((permit) => permit.status === "active");
       return {
         area,

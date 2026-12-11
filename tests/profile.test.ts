@@ -12,6 +12,7 @@ describe("self-service profile", () => {
     expect(source("../src/components/Shell.tsx")).toContain('screen === "profile" && <ProfileScreen />');
     expect(screenLabel("profile")).toBe("My Profile");
     const screen = source("../src/screens/ProfileScreen.tsx");
+    expect(screen).toContain("Permit Control ID");
     expect(screen).toContain("user.permitUserCode");
     expect(screen).toContain("user.displayName");
     expect(screen).toContain("Work email");
@@ -42,6 +43,12 @@ describe("self-service profile", () => {
     expect(directory).toContain('"/api/v1/identity/profile"');
     expect(directory).toContain("updateContact: true");
     const users = source("../src/screens/UsersScreen.tsx");
+    expect(users).toContain("Automatically assigned when user is created.");
+    expect(users).toContain("USER CREATED");
+    expect(users).toContain("PERMIT CONTROL ID");
+    expect(users).not.toContain("value={draft.permitUserCode}");
+    const body = directory.slice(directory.indexOf("function editBody"));
+    expect(body).not.toContain("permitUserCode");
     expect(users).toContain("Work email");
     expect(users).toContain("Mobile phone");
     expect(users).toContain("NOT VERIFIED");

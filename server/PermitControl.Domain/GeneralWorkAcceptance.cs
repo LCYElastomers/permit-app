@@ -3,11 +3,22 @@ using System.Text.Json.Serialization;
 
 namespace PermitControl.Domain;
 
+public sealed class ClassificationInput
+{
+    public string Code { get; set; } = "";
+    public int DisplayOrder { get; set; }
+}
+
 public sealed class GeneralWorkBody
 {
     public string PermitType { get; set; } = "";
+    /// <summary>
+    /// Authoritative multi-classification set when present. PermitType is derived as Primary.
+    /// </summary>
+    public IReadOnlyList<ClassificationInput>? Classifications { get; init; }
     public Guid? AreaId { get; init; }
     public string? AreaName { get; init; }
+    public string? OtherAreaDescription { get; init; }
     public string? EquipmentTag { get; init; }
     public string? WorkOrder { get; init; }
     public string? JobDescription { get; init; }
@@ -122,6 +133,7 @@ public sealed class GeneralWorkPlan
     public required IReadOnlyList<PermitPpe> Ppe { get; init; }
     public required IReadOnlyList<PermitModule> Modules { get; init; }
     public required IReadOnlyList<PermitModuleFact> ModuleFacts { get; init; }
+    public IReadOnlyList<PermitClassification> Classifications { get; init; } = [];
 }
 
 public static class PermitNumbers
@@ -212,7 +224,14 @@ public static class GeneralWorkAcceptance
 
         if (push.OccurredAt == default) return "occurred-at-required";
         if (push.Body is null) return "permit-required";
-        if (!PermitModuleComposition.TryType(push.Body.PermitType, out _))
+        if (push.Body.Classifications is { Count: > 0 })
+        {
+            foreach (var row in push.Body.Classifications)
+            {
+                if (!PermitModuleComposition.TryType(row.Code, out _)) return "classification-invalid";
+            }
+        }
+        else if (!PermitModuleComposition.TryType(push.Body.PermitType, out _))
         {
             return "permit-type-invalid";
         }
@@ -222,6 +241,7 @@ public static class GeneralWorkAcceptance
         if (Length(push.Body.WorkOrder) > 40) return "work-order-too-long";
         if (Length(push.Body.JobDescription) > 2000) return "job-description-too-long";
         if (Length(push.Body.AreaName) > 120) return "area-name-too-long";
+        if (Length(push.Body.OtherAreaDescription) > PlantAreas.OtherDescriptionMaxLength) return "other-area-description-too-long";
         if (Length(push.Body.Requester) > 160 || Length(push.Body.Craft) > 160 || Length(push.Body.CompanyName) > 160)
         {
             return "name-too-long";
@@ -240,10 +260,8 @@ public static class GeneralWorkAcceptance
     {
         var body = push.Body ?? throw new InvalidOperationException("permit body is required");
         TryCompany(body.CompanyType, out var company);
-        if (!PermitModuleComposition.TryType(body.PermitType, out var permitType))
-        {
-            throw new InvalidOperationException("permit type is required");
-        }
+        var classificationSet = ResolveClassificationSet(body);
+        var permitType = classificationSet.Primary;
         var permit = new Permit
         {
             Id = push.PermitId,
@@ -254,6 +272,7 @@ public static class GeneralWorkAcceptance
             EquipmentId = null,
             WorkOrder = body.WorkOrder?.Trim() ?? "",
             JobDescription = body.JobDescription?.Trim() ?? "",
+            OtherAreaDescription = OtherDescription(body),
             CompanyType = company,
             ContractorId = null,
             CreatedBy = null,
@@ -292,11 +311,17 @@ public static class GeneralWorkAcceptance
             PermitId = permit.Id,
             Label = label,
         }).ToList();
-        var modules = PermitModuleComposition.For(permitType)
-            .Select(item => Module(permit.Id, item.Kind, item.Required))
+        var modules = PermitRequirementContract.UnionModules(classificationSet.Applicable.Select(item => item.Code))
+            .Select(kind => Module(permit.Id, kind, required: true))
             .ToList();
         AddApplicableModules(modules, permitType, permit.Id, body);
         var moduleFacts = ModuleFacts(permit.Id, body);
+        var classifications = PermitClassificationModel.Materialize(
+            permit.Id,
+            1,
+            classificationSet,
+            ClassificationSource.ENGINE,
+            recordedAt);
         return new GeneralWorkPlan
         {
             Permit = permit,
@@ -324,6 +349,7 @@ public static class GeneralWorkAcceptance
             },
             Participants = participants,
             Hazards = hazards,
+            Classifications = classifications,
             Controls = controls,
             Ppe = ppe,
             Modules = modules,
@@ -442,6 +468,8 @@ public static class GeneralWorkAcceptance
         var body = push.Body ?? throw new InvalidOperationException("permit body is required");
         if (body.JobDescription is not null) permit.JobDescription = body.JobDescription.Trim();
         if (body.WorkOrder is not null) permit.WorkOrder = body.WorkOrder.Trim();
+        if (body.AreaId is Guid areaId && areaId != Guid.Empty) permit.AreaId = areaId;
+        permit.OtherAreaDescription = OtherDescription(body);
         permit.UpdatedAt = recordedAt;
         return new RevisionPlan
         {
@@ -482,6 +510,7 @@ public static class GeneralWorkAcceptance
         var longPpe = Labels(body.Ppe).Where(label => label.Length > 160).ToArray();
         var facts = new Dictionary<string, object?>();
         Add(facts, "areaName", body.AreaName);
+        Add(facts, "otherAreaDescription", body.OtherAreaDescription);
         Add(facts, "equipmentTag", body.EquipmentTag);
         Add(facts, "companyName", body.CompanyName);
         Add(facts, "plannedStartClock", body.PlannedStartClock);
@@ -498,6 +527,11 @@ public static class GeneralWorkAcceptance
         facts["kind"] = "general-work-facts";
         return JsonSerializer.Serialize(facts, PayloadJson);
     }
+
+    private static string? OtherDescription(GeneralWorkBody body) =>
+        PlantAreas.IsOther(body.AreaName)
+            ? string.IsNullOrWhiteSpace(body.OtherAreaDescription) ? null : body.OtherAreaDescription.Trim()
+            : null;
 
     private static void Add(Dictionary<string, object?> facts, string key, string? value)
     {
@@ -547,6 +581,27 @@ public static class GeneralWorkAcceptance
         }
         else if (type is PermitType.OPENING_BLINDING or PermitType.EXCAVATION)
             Ensure(PermitModuleKind.ATMOSPHERIC_MONITORING);
+    }
+
+    private static ClassificationSet ResolveClassificationSet(GeneralWorkBody body)
+    {
+        if (body.Classifications is { Count: > 0 })
+        {
+            var codes = new List<PermitType>();
+            foreach (var row in body.Classifications)
+            {
+                if (PermitModuleComposition.TryType(row.Code, out var code)) codes.Add(code);
+            }
+
+            if (codes.Count > 0) return PermitClassificationModel.Resolve(codes);
+        }
+
+        if (PermitModuleComposition.TryType(body.PermitType, out var legacy))
+        {
+            return PermitClassificationModel.FromLegacyPermitType(legacy);
+        }
+
+        return PermitClassificationModel.FromLegacyPermitType(PermitType.GENERAL_WORK);
     }
 
     private static PermitModule Module(Guid permitId, PermitModuleKind kind, bool required) => new()

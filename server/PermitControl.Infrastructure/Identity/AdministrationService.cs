@@ -14,7 +14,12 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
         await RequireAsync(token, cancellationToken);
         return catalog switch
         {
-            "areas" => await database.Areas.AsNoTracking().OrderBy(item => item.Name).Select(item => new CatalogItemView(item.Id, item.Name, item.Name, null, item.Enabled, 0, null)).ToListAsync(cancellationToken),
+            "areas" => await database.Areas.AsNoTracking()
+                .OrderByDescending(item => item.Enabled)
+                .ThenBy(item => item.DisplayOrder)
+                .ThenBy(item => item.Name)
+                .Select(item => new CatalogItemView(item.Id, item.Name, item.Name, null, item.Enabled, item.DisplayOrder, null))
+                .ToListAsync(cancellationToken),
             "equipment" => await database.Equipment.AsNoTracking().OrderBy(item => item.Tag).Select(item => new CatalogItemView(item.Id, item.Tag, item.Name, item.EquipmentType, item.Enabled, 0, item.AreaId.ToString())).ToListAsync(cancellationToken),
             "contractors" => await database.Contractors.AsNoTracking().OrderBy(item => item.Name).Select(item => new CatalogItemView(item.Id, item.Name, item.Name, item.ShortName, item.Enabled, 0, null)).ToListAsync(cancellationToken),
             "work-types" => await database.WorkTypes.AsNoTracking().OrderBy(item => item.DisplayOrder).Select(item => new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, null)).ToListAsync(cancellationToken),
@@ -203,6 +208,8 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
     private async Task<(string? Error, CatalogItemView? Item)> SaveAreaAsync(CatalogEdit edit, DateTimeOffset now, CancellationToken cancellationToken)
     {
         if (!AreaRegistration.TryNormalize(edit.Name, out var name, out var error)) return (error, null);
+        if (CatalogRules.AreaActivation(name, edit.Enabled) is { } activation) return (activation, null);
+        var displayOrder = PlantAreas.TryGetConfirmed(name, out _, out var confirmedOrder) ? confirmedOrder : edit.DisplayOrder;
         if (edit.Id is Guid id)
         {
             var area = await database.Areas.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
@@ -212,14 +219,15 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
             if (!string.Equals(area.Name, name, StringComparison.Ordinal) && await database.Areas.AnyAsync(item => item.Name == name && item.Id != id, cancellationToken)) return (AreaRegistration.DuplicateName, null);
             area.Name = name;
             area.Enabled = edit.Enabled;
+            area.DisplayOrder = displayOrder;
             area.UpdatedAt = now;
-            return (null, new CatalogItemView(area.Id, area.Name, area.Name, null, area.Enabled, 0, null));
+            return (null, new CatalogItemView(area.Id, area.Name, area.Name, null, area.Enabled, area.DisplayOrder, null));
         }
 
         if (await database.Areas.AnyAsync(item => item.Name == name, cancellationToken)) return (AreaRegistration.DuplicateName, null);
-        var created = new Area { Id = Guid.NewGuid(), Name = name, Enabled = edit.Enabled, UpdatedAt = now };
+        var created = new Area { Id = Guid.NewGuid(), Name = name, Enabled = edit.Enabled, DisplayOrder = displayOrder, UpdatedAt = now };
         database.Areas.Add(created);
-        return (null, new CatalogItemView(created.Id, created.Name, created.Name, null, created.Enabled, 0, null));
+        return (null, new CatalogItemView(created.Id, created.Name, created.Name, null, created.Enabled, created.DisplayOrder, null));
     }
 
     private async Task<(string? Error, CatalogItemView? Item)> SaveEquipmentAsync(CatalogEdit edit, DateTimeOffset now, CancellationToken cancellationToken)

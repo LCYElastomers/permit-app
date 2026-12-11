@@ -57,9 +57,6 @@ public sealed class PermitsController(IDatabaseAvailability database) : Controll
 [Route("api/v1")]
 public sealed class ReferenceController(IDatabaseAvailability database) : ControllerBase
 {
-    [HttpGet("equipment")]
-    public IActionResult Equipment() => UnavailableOrNotImplemented();
-
     [HttpGet("contractors")]
     public IActionResult Contractors() => UnavailableOrNotImplemented();
 

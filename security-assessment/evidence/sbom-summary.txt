@@ -1,0 +1,11 @@
+﻿Assessment date: 2026-11-11
+SBOM generation: Not generated
+Reason: No CycloneDX/SPDX generator installed or wired in repository scripts; cargo-audit unavailable; installing unapproved global tooling was disallowed by assessment rules.
+Available inventories:
+- package-lock.json (npm)
+- src-tauri/Cargo.lock (Rust)
+- NuGet PackageReference versions in *.csproj / transitive list via dotnet list package
+Recommended commands (not executed beyond native audits):
+- npx @cyclonedx/cyclonedx-npm --output-file security-assessment/evidence/sbom-npm.cdx.json
+- dotnet tool run cyclonedx / path-appropriate CycloneDX .NET generator for server/
+- cargo install cargo-cyclonedx && cargo cyclonedx --manifest-path src-tauri/Cargo.toml

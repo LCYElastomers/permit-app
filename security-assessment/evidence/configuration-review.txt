@@ -1,0 +1,15 @@
+Assessment date: 2026-11-11
+Method: Review of Program.cs, appsettings, launchSettings, tauri.conf.json, capabilities/default.json, .env.example, .gitignore
+
+Observations:
+- CORS policy local-ui allows http://localhost:3000, http://127.0.0.1:3000, http://tauri.localhost with any header/method. Not wildcard origins.
+- AllowedHosts = *
+- Swagger enabled only when Development
+- Exception handler returns generic JSON error codes; does not echo exception messages to clients
+- No UseHttpsRedirection / HSTS in Program.cs; launchSettings profile is http://localhost:5080
+- Default desktop API URL is https://permit-control.local (client-side)
+- Tauri CSP is explicitly null
+- Tauri capabilities grant core:default only (no shell/fs plugins beyond custom commands)
+- .env is gitignored; .env.example tracked with CHANGE_ME placeholders
+- server/publish-linux contains published DLLs/PDBs (hundreds of tracked files)
+- No GitHub Actions / Azure Pipelines workflows found in repository

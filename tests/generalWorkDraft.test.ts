@@ -66,8 +66,10 @@ describe("general work local save", () => {
     const fromUnreachable = generalWorkSaveRequest(draft(), ids);
     expect(ready).not.toBe(unreachable);
     expect(fromReady).toEqual(fromUnreachable);
-    expect(fromReady.workingState.version).toBe(2);
+    expect(fromReady.workingState.version).toBe(3);
+    expect(fromReady.workingState.primaryClassification).toBe("GENERAL_WORK");
     expect(fromReady.workingState.permitType).toBe("GENERAL_WORK");
+    expect(fromReady.workingState.classifications.map((item) => item.code)).toEqual(["GENERAL_WORK"]);
     expect(fromReady.workingState.workflowStep).toBe(3);
     expect(fromReady.workingState.moduleState.fields.taskType).toBe("Inspection");
     expect(fromReady).not.toHaveProperty("permitNumber");
@@ -212,7 +214,8 @@ describe("general work local save", () => {
     expect(restored.signatures.supervisor.name).toBe("Bobby Fitzgerald");
     expect(restored.preserveWorkingState).toBe(false);
     const request = generalWorkSaveRequest(restored, { id: permitId, eventId, outboxId });
-    expect(request.workingState.version).toBe(2);
+    expect(request.workingState.version).toBe(3);
+    expect(request.workingState.primaryClassification).toBe("GENERAL_WORK");
     expect(request.workingState.moduleState.fields.extraNote).toBe("keep me");
     expect(JSON.stringify(request.workingState)).toContain("still here");
   });

@@ -1,0 +1,6 @@
+﻿Assessment date: 2026-11-11
+Command: cargo test --manifest-path src-tauri\Cargo.toml
+Exit code: 0
+Result: 32 library tests passed (store, windows account split, pdf name sanitization)
+Demonstrates: Local SQLite transaction safety for drafts/outbox; PDF download name path traversal stripping; Windows account string splitting.
+Does not demonstrate: OS ACL enforcement on AppData SQLite, update signing, or WebView CSP effectiveness.

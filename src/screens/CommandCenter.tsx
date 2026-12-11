@@ -38,8 +38,8 @@ export function CommandCenter() {
 
       <div className="snapshot">
         <SnapshotMetric value={snap.active} label="Active Now" tone="ok" lead onClick={() => showActive("all")} />
-        <SnapshotMetric value={snap.pending} label="Pending Review" tone="warn" lead onClick={() => go("pending")} />
-        <SnapshotMetric value={snap.suspended} label="Suspended" tone="alert" lead onClick={() => go("suspended")} />
+        <SnapshotMetric value={snap.review} label="Review" tone="warn" lead onClick={() => go("pending")} />
+        <SnapshotMetric value={snap.closed} label="Closed" tone="idle" lead onClick={() => go("suspended")} />
         <SnapshotMetric value={snap.expiring} label="Expiring Soon" tone="warn" lead onClick={() => showActive("expiring")} />
         <SnapshotMetric value={snap.closedToday} label="Closed Today" tone="idle" onClick={() => go("archive")} />
         <SnapshotMetric value={snap.issuedToday} label="Issued Today" tone="idle" onClick={() => go("archive")} />

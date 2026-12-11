@@ -17,9 +17,17 @@ import { UsersScreen } from "./UsersScreen";
 import { useDevice } from "../services/device";
 import { useIdentity } from "../services/identity";
 import { administrationReturn } from "../services/navigationContext";
-import { canPerform, listPlantUsers, pinMessage } from "../services/plantDirectory";
+import { isConfirmedArea } from "../services/plantAreas";
+import { canPerform, listPlantUsers, pinMessage, readSessionToken } from "../services/plantDirectory";
 import { PinInput } from "../components/PinInput";
 import { safeDiagnostic } from "../services/lifecyclePrompt";
+import type { EquipmentIntegrationStatus } from "../services/equipment";
+import {
+  awaitEquipmentCommand,
+  loadEquipmentIntegrationStatus,
+  requestEquipmentCheck,
+  requestEquipmentRefresh,
+} from "../services/equipmentAdmin";
 import {
   listCatalog,
   listFields,
@@ -262,17 +270,29 @@ function Home({ bundle, onOpen, onSystem }: { bundle: Bundle; onOpen: (section: 
   );
 }
 
+function catalogStatusLabel(catalog: string, enabled: boolean): string {
+  if (catalog === "areas") return enabled ? "ACTIVE" : "INACTIVE";
+  return enabled ? "Enabled" : "Disabled";
+}
+
 function CatalogPanel({ catalog, token, rows, areas, onSaved }: { catalog: string; token: string | null; rows: CatalogItem[]; areas: CatalogItem[]; onSaved: () => Promise<void> }) {
   const copy = CATALOG_COPY[catalog];
   const [query, setQuery] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [restoreId, setRestoreId] = useState<string | null>(null);
-  const visible = rows.filter((row) => `${row.name} ${row.code} ${row.detail ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const filtered = rows.filter((row) => `${row.name} ${row.code} ${row.detail ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const visible = catalog === "areas"
+    ? [...filtered].sort((left, right) => Number(right.enabled) - Number(left.enabled) || left.displayOrder - right.displayOrder || left.name.localeCompare(right.name))
+    : filtered;
   const editing = editingId === "new" ? "new" : visible.find((row) => row.id === editingId) ?? rows.find((row) => row.id === editingId) ?? null;
   const index = typeof editing === "object" && editing ? visible.findIndex((row) => row.id === editing.id) : -1;
   return (
     <AdminSection title={copy.title} purpose={copy.purpose}>
-      <p className="admin-inline-note">A referenced area, equipment item, or contractor is disabled rather than deleted, so historical permits keep their name.</p>
+      <p className="admin-inline-note">
+        {catalog === "areas"
+          ? "ACTIVE Areas are available for New Permit selection. INACTIVE Areas stay on historical Permits and are not selectable for new work."
+          : "A referenced area, equipment item, or contractor is disabled rather than deleted, so historical permits keep their name."}
+      </p>
       <div className="admin-list-tools">
         <AdminField label="Search" width="standard">
           <input value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -292,7 +312,7 @@ function CatalogPanel({ catalog, token, rows, areas, onSaved }: { catalog: strin
                 <span>{row.code}</span>
                 {row.detail ? <p>{row.detail}</p> : null}
               </div>
-              <AdminStatus tone={row.enabled ? "ok" : "warn"}>{row.enabled ? "Enabled" : "Disabled"}</AdminStatus>
+              <AdminStatus tone={row.enabled ? "ok" : "warn"}>{catalogStatusLabel(catalog, row.enabled)}</AdminStatus>
             </button>
           ))}
         </div>
@@ -349,9 +369,9 @@ function CatalogEditor({
   const [code, setCode] = useState(row?.code ?? (catalog === "templates" ? "GENERAL_WORK" : ""));
   const [detail, setDetail] = useState(row?.detail ?? "");
   const [parentId, setParentId] = useState(row?.parentId ?? "");
-  const [enabled, setEnabled] = useState(row?.enabled ?? true);
+  const [enabled, setEnabled] = useState(row?.enabled ?? catalog !== "areas");
   const [notice, setNotice] = useState<Notice>(null);
-  const dirty = name !== (row?.name ?? "") || code !== (row?.code ?? (catalog === "templates" ? "GENERAL_WORK" : "")) || detail !== (row?.detail ?? "") || parentId !== (row?.parentId ?? "") || enabled !== (row?.enabled ?? true);
+  const dirty = name !== (row?.name ?? "") || code !== (row?.code ?? (catalog === "templates" ? "GENERAL_WORK" : "")) || detail !== (row?.detail ?? "") || parentId !== (row?.parentId ?? "") || enabled !== (row?.enabled ?? catalog !== "areas");
   const save = async (nextEnabled = enabled, close = true) => {
     if (!token) return;
     if (!name.trim()) {
@@ -362,9 +382,10 @@ function CatalogEditor({
       setNotice({ title: "PLANT LINK OFFLINE", body: "This change stays in the editor. Permit Control will save it to the plant record when Plant Link is ready." });
       return;
     }
+    const resolvedEnabled = catalog === "areas" && !isConfirmedArea(name.trim()) ? false : nextEnabled;
     setNotice(null);
     try {
-      const saved = await saveCatalog(token, catalog, { id: row?.id, code: code || name, name: name.trim(), detail, enabled: nextEnabled, displayOrder: row?.displayOrder ?? 0, parentId: parentId || null });
+      const saved = await saveCatalog(token, catalog, { id: row?.id, code: code || name, name: name.trim(), detail, enabled: resolvedEnabled, displayOrder: row?.displayOrder ?? 0, parentId: parentId || null });
       if (close) {
         document.body.dataset.adminRestore = `admin-catalog-${saved.id}`;
         await onSaved(saved.id);
@@ -405,17 +426,32 @@ function CatalogEditor({
         )}
         <AdminField label={copy.detail} width="wide"><input value={detail} onChange={(event) => setDetail(event.target.value)} /></AdminField>
         {catalog === "equipment" ? (
-          <AdminField label="Area" width="standard" help="The area this equipment belongs to.">
+          <AdminField label="Area" width="standard" help="The area this equipment belongs to. New equipment uses ACTIVE Areas only.">
             <select value={parentId} onChange={(event) => setParentId(event.target.value)}>
               <option value="">No area selected</option>
-              {areas.map((area) => <option key={area.id} value={area.id}>{area.name}</option>)}
+              {areas
+                .filter((area) => area.enabled || area.id === parentId)
+                .map((area) => (
+                  <option key={area.id} value={area.id}>
+                    {area.name}{area.enabled ? "" : " (INACTIVE)"}
+                  </option>
+                ))}
             </select>
           </AdminField>
         ) : null}
       </AdminFieldGroup>
       {row ? (
         <AdminToolbar>
-          <AdminButton variant="danger" onClick={() => void save(!enabled, false)}>{enabled ? "Disable" : "Enable"}</AdminButton>
+          {catalog === "areas" && !enabled && !isConfirmedArea(name) ? (
+            <p className="admin-inline-note">Obsolete sample Areas stay INACTIVE. They remain on historical Permits and cannot be reactivated for New Permit selection.</p>
+          ) : (
+            <AdminButton
+              variant="danger"
+              onClick={() => void save(!enabled, false)}
+            >
+              {catalog === "areas" ? (enabled ? "Set inactive" : "Set active") : enabled ? "Disable" : "Enable"}
+            </AdminButton>
+          )}
         </AdminToolbar>
       ) : null}
     </AdminEditorModal>
@@ -1001,9 +1037,31 @@ function RuleEditor({
 
 function SystemStatus({ focus }: { focus: SystemFocus }) {
   const { link, local } = useDevice();
+  const identity = useIdentity();
+  const [equipment, setEquipment] = useState<EquipmentIntegrationStatus | null>(null);
+  const [equipmentError, setEquipmentError] = useState("");
+  const [equipmentBusy, setEquipmentBusy] = useState<"check" | "refresh" | null>(null);
+  const canManageEquipment = canPerform(identity.user, "ADMIN") || canPerform(identity.user, "SUPER_ADMIN");
   useEffect(() => {
     document.getElementById(`admin-${focus}`)?.scrollIntoView({ block: "start" });
   }, [focus]);
+  useEffect(() => {
+    if (link.link !== "ready" && link.link !== "api-online") {
+      setEquipment(null);
+      return;
+    }
+    const controller = new AbortController();
+    void loadEquipmentIntegrationStatus(controller.signal)
+      .then((status) => {
+        setEquipment(status);
+        setEquipmentError("");
+      })
+      .catch(() => {
+        setEquipment(null);
+        setEquipmentError("Equipment integration status is unavailable from the plant API.");
+      });
+    return () => controller.abort();
+  }, [link.link]);
   const ready = link.link === "ready";
   const rows = safeDiagnostic([
     { label: "Plant Link", value: ready ? "CONNECTED" : link.link === "api-online" ? "NOT READY" : "OFFLINE" },
@@ -1017,6 +1075,26 @@ function SystemStatus({ focus }: { focus: SystemFocus }) {
     { label: "App version", value: "0.0.0" },
   ]);
   const value = (label: string) => rows.find((row) => row.label === label)?.value ?? "—";
+  const runEquipmentAction = async (kind: "check" | "refresh") => {
+    if (!canManageEquipment || equipmentBusy || !readSessionToken()) return;
+    setEquipmentBusy(kind);
+    setEquipmentError("");
+    try {
+      const accepted = kind === "check" ? await requestEquipmentCheck() : await requestEquipmentRefresh();
+      const finished = await awaitEquipmentCommand(accepted.commandId);
+      const status = await loadEquipmentIntegrationStatus();
+      setEquipment(status);
+      if (finished.status === "FAILED") {
+        setEquipmentError(finished.resultSummary || "Equipment integration action failed.");
+      }
+    } catch {
+      setEquipmentError(kind === "check"
+        ? "CHECK CONNECTION could not be completed."
+        : "REFRESH EQUIPMENT could not be completed.");
+    } finally {
+      setEquipmentBusy(null);
+    }
+  };
   return (
     <>
       <AdminSection title="Plant Link" purpose="The only connection that can synchronize permits. General internet access is not Plant Link.">
@@ -1027,6 +1105,31 @@ function SystemStatus({ focus }: { focus: SystemFocus }) {
       </AdminSection>
       <AdminSection title="Database" purpose="Whether the plant database accepted a readiness check.">
         <p id="admin-database"><strong>{value("Database")}</strong></p>
+      </AdminSection>
+      <AdminSection title="Equipment Integration" purpose="WMS_DATA equipment catalog status. SQL Server outages do not block permit work or Plant Link readiness.">
+        <dl className="admin-facts" id="admin-equipment">
+          <div><dt>SQL Server Connection</dt><dd>{equipment?.sqlServerConnection ?? "—"}</dd></div>
+          <div><dt>Equipment Catalog Status</dt><dd>{equipment?.equipmentCatalogStatus ?? "—"}</dd></div>
+          <div><dt>Last Successful Refresh</dt><dd>{equipment?.lastSuccessfulRefresh ?? "Never"}</dd></div>
+          <div><dt>Equipment Count</dt><dd>{equipment ? String(equipment.equipmentCount) : "—"}</dd></div>
+          <div><dt>Last Error</dt><dd>{equipment?.lastError ?? "None"}</dd></div>
+        </dl>
+        {equipmentError ? <AdminError title="EQUIPMENT INTEGRATION">{equipmentError}</AdminError> : null}
+        <AdminToolbar>
+          <AdminButton
+            disabled={!canManageEquipment || equipmentBusy !== null || (link.link !== "ready" && link.link !== "api-online")}
+            onClick={() => void runEquipmentAction("check")}
+          >
+            {equipmentBusy === "check" ? "Checking…" : "CHECK CONNECTION"}
+          </AdminButton>
+          <AdminButton
+            disabled={!canManageEquipment || equipmentBusy !== null || (link.link !== "ready" && link.link !== "api-online")}
+            onClick={() => void runEquipmentAction("refresh")}
+          >
+            {equipmentBusy === "refresh" ? "Refreshing…" : "REFRESH EQUIPMENT"}
+          </AdminButton>
+        </AdminToolbar>
+        {!canManageEquipment ? <p className="field-help">Authorized administrators can check the SQL Server connection and refresh the equipment catalog.</p> : null}
       </AdminSection>
       <AdminSection title="Synchronization" purpose="Local permit data remains available when the plant record cannot be reached.">
         <dl className="admin-facts" id="admin-sync">

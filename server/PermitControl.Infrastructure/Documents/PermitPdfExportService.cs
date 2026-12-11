@@ -65,7 +65,8 @@ public sealed class PermitPdfExportService(PermitDbContext database, IPermitPdfR
         {
             Permit = permit,
             AreaName = permit.Area?.Name,
-            EquipmentTag = permit.Equipment?.Tag,
+            OtherAreaDescription = permit.OtherAreaDescription,
+            EquipmentTag = string.IsNullOrWhiteSpace(permit.EquipmentTag) ? permit.Equipment?.Tag : permit.EquipmentTag,
             CompanyName = permit.Contractor?.Name,
             Hazards = await database.PermitHazards.AsNoTracking().Where(item => item.PermitId == permitId).ToListAsync(cancellationToken),
             Controls = await database.PermitControls.AsNoTracking().Where(item => item.PermitId == permitId).ToListAsync(cancellationToken),
@@ -75,10 +76,48 @@ public sealed class PermitPdfExportService(PermitDbContext database, IPermitPdfR
             CreationFactsJson = facts,
             ModuleFacts = await database.PermitModuleFacts.AsNoTracking().Where(item => item.PermitId == permitId).ToListAsync(cancellationToken),
             Approvals = await database.PermitApprovals.AsNoTracking().Where(item => item.PermitId == permitId).ToListAsync(cancellationToken),
+            Classifications = await database.PermitClassifications.AsNoTracking()
+                .Where(item => item.PermitId == permitId && item.PermitRevision == permit.CurrentRevision)
+                .OrderBy(item => item.DisplayOrder)
+                .ToListAsync(cancellationToken),
             SuspensionReason = suspension?.Reason,
             SuspendedAt = suspension?.SuspendedAt,
             SuspendedByName = suspendedBy?.DisplayName,
             SuspendedByCode = suspendedBy?.PermitUserCode,
+            Closeout = await CloseoutLinesAsync(permit, cancellationToken),
         };
+    }
+
+    private async Task<IReadOnlyList<string>> CloseoutLinesAsync(Permit permit, CancellationToken cancellationToken)
+    {
+        var items = await database.PermitCloseoutItems.AsNoTracking().Where(item => item.PermitId == permit.Id).ToListAsync(cancellationToken);
+        var approvals = await database.PermitApprovals.AsNoTracking()
+            .Where(item => item.PermitId == permit.Id && item.PermitRevision == permit.CurrentRevision)
+            .ToListAsync(cancellationToken);
+        var signed = approvals.Any(item => item.Decision is PlantWorkflow.CloseoutOwner or PlantWorkflow.CloseoutReceiver or PlantWorkflow.CloseoutAuthorizer);
+        if (items.Count == 0 && !signed && permit.AdminReviewState != PermitAdminReviewState.REVIEWED) return [];
+        var lines = PlantWorkflow.CloseoutItems.Select(item =>
+        {
+            var stored = items.FirstOrDefault(row => row.Code == item.Code);
+            var state = stored is null ? "Not recorded" : stored.NotApplicable ? "N/A" : stored.Completed ? "Complete" : "Incomplete";
+            return $"{item.Label}: {state}";
+        }).ToList();
+        string Person(string decision, string label)
+        {
+            var approval = approvals.LastOrDefault(item => item.Decision == decision);
+            return approval is null ? $"{label}: not signed" : $"{label}: {approval.DisplayNameSnapshot} {approval.PermitUserCodeSnapshot} {approval.DecidedAt:yyyy-MM-dd HH:mm} UTC";
+        }
+        lines.Add(Person(PlantWorkflow.CloseoutOwner, "Equipment owner"));
+        lines.Add(Person(PlantWorkflow.CloseoutReceiver, "Permit receiver"));
+        lines.Add(Person(PlantWorkflow.CloseoutAuthorizer, "Permit authorizer"));
+        if (permit.ClosedAt is not null) lines.Add($"Closed: {permit.ClosedAt:yyyy-MM-dd HH:mm} UTC");
+        if (permit.AdminReviewState == PermitAdminReviewState.REVIEWED && permit.ReviewedAt is not null)
+        {
+            var reviewer = permit.ReviewedBy is null
+                ? null
+                : await database.Users.AsNoTracking().Where(user => user.Id == permit.ReviewedBy).Select(user => user.DisplayName + " " + user.PermitUserCode).FirstOrDefaultAsync(cancellationToken);
+            lines.Add($"Administrative review: {reviewer ?? "Reviewed"} {permit.ReviewedAt:yyyy-MM-dd HH:mm} UTC");
+        }
+        return lines;
     }
 }

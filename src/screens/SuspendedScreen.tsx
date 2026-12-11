@@ -9,10 +9,10 @@ import { PlantRefresh, stationSamplePermits, useAuthoritativePermits } from "../
 export function SuspendedScreen() {
   const { permits, drafts, openPermit, openStoredPermit, openPlantPermit } = usePermits();
   const browse = usePermitBrowse("suspended");
-  const { plant, refresh, ready } = useAuthoritativePermits(["SUSPENDED"]);
+  const { plant, refresh, ready } = useAuthoritativePermits(["CLOSED"]);
   const plantNumbers = new Set(plant.map((permit) => permit.id));
-  const real = drafts.filter((draft) => draft.lifecycleStatus === "SUSPENDED" && !(draft.permitNumber && plantNumbers.has(draft.permitNumber)));
-  const held = stationSamplePermits(permits, "suspended").slice().sort((a, b) => bySort(browse.sort, a, b));
+  const real = drafts.filter((draft) => draft.lifecycleStatus === "CLOSED" && !(draft.permitNumber && plantNumbers.has(draft.permitNumber)));
+  const held = stationSamplePermits(permits, "closed").slice().sort((a, b) => bySort(browse.sort, a, b));
   const plantShown = plant.filter((permit) => browse.accept(heldRow(permit.id, permit.kind, permit.area, permit.company, [permit.work, permit.workOrder, permit.equipment])));
   const realShown = real.filter((draft) => browse.accept(heldRow(draft.permitNumber ?? "", draft.kind, draft.area, "", [draft.description, draft.place, draft.workOrder])));
   const heldShown = held.filter((permit) => browse.accept(heldRow(permit.id, permit.kind, permit.area, permit.company, [permit.work, permit.suspension?.reason ?? "", permit.workOrder, permit.equipment, permit.location])));
@@ -25,7 +25,7 @@ export function SuspendedScreen() {
   return (
     <div className="screen">
       <ScreenHead kicker="OPERATIONS" title="Permits" meta={`${plantShown.length} PLANT RECORDS · ${heldShown.length} STATION SAMPLES`} />
-      <PermitStatusFilters current="suspended" />
+      <PermitStatusFilters current="closed" />
       <PermitBrowseBar
         query={browse.query}
         area={browse.area}
@@ -43,7 +43,7 @@ export function SuspendedScreen() {
           <div className="row-top">
             <span className="pid mono">{permit.id}</span>
             <span className="kind">{kindTitle(permit.kind)}</span>
-            <span className="row-status"><span className="screen-meta">SUSPENDED · WORK NOT AUTHORIZED</span></span>
+            <span className="row-status"><span className="screen-meta">{permit.plantRecord?.adminReviewState === "AWAITING_REVIEW" ? "CLOSED · AWAITING ADMIN REVIEW" : permit.plantRecord?.adminReviewState === "REVIEWED" ? "REVIEWED · HISTORICAL RECORD" : "CLOSED · WORK NOT AUTHORIZED"}</span></span>
           </div>
           <div className="row-work">{permit.work}</div>
         </button>
@@ -59,7 +59,7 @@ export function SuspendedScreen() {
         </button>
       ))}
       {plantShown.length === 0 && realShown.length === 0 && heldShown.length === 0 ? (
-        <p className="empty">No permits are suspended.</p>
+        <p className="empty">No permits are closed.</p>
       ) : null}
       {heldShown.length === 0 ? null : (
         heldShown.map((permit) => {
@@ -79,10 +79,7 @@ export function SuspendedScreen() {
                 <span className="pid mono">{permit.id}</span>
                 <span className="kind">{kindShort(permit.kind)}</span>
                 <span className="row-status">
-                  <span className="state state-alert">
-                    <span className="lamp lamp-alert" />
-                    SUSPENDED <span className="mono">{permit.suspension?.time}</span>
-                  </span>
+                  <span className="screen-meta">CLOSED · WORK NOT AUTHORIZED</span>
                 </span>
               </div>
               <div className="row-work">{permit.work}</div>
@@ -101,14 +98,7 @@ export function SuspendedScreen() {
                   <Kv label="Expires" value={permit.expires} mono />
                 </div>
               </div>
-              <div className="reason">
-                <div className="k">Reason</div>
-                <p>{permit.suspension?.reason}</p>
-              </div>
-              <div className="hold-meta">
-                <span>Suspended by {permit.suspension?.by}</span>
-                <span>Previous status {permit.suspension?.previous}</span>
-              </div>
+              <p className="correction-copy">Historical record. Work is not authorized.</p>
             </button>
           );
         })

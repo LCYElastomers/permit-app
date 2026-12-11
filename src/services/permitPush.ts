@@ -1,7 +1,12 @@
 import { ApiError, ApiTransportError, permitApiBaseUrl } from "../lib/api/client";
 import { API_TIMEOUT_MS } from "../lib/api/config";
 import { syncMayStart, type PlantLink } from "../lib/connectivity";
-import { restoredModuleState, type GeneralWorkWorkingState, type PermitWorkingState } from "./generalWorkDraft";
+import {
+  restoredModuleState,
+  type AnyPermitWorkingState,
+  type GeneralWorkWorkingState,
+  type PermitWorkingState,
+} from "./generalWorkDraft";
 import { notifyPlantPermitsChanged } from "./plantDirectory";
 import { invokeCommand, localStorageUnavailable, notifyLocalStoreChanged } from "./localStore";
 
@@ -19,7 +24,7 @@ export interface PushableDraft {
   plannedStart: string | null;
   expiresAt: string | null;
   permitType?: string;
-  workingState: GeneralWorkWorkingState | PermitWorkingState;
+  workingState: AnyPermitWorkingState | GeneralWorkWorkingState | PermitWorkingState;
 }
 
 export interface PushablePermitCreate {
@@ -83,7 +88,13 @@ const FIELD_MODULES: Record<string, string> = {
 export function generalWorkPushBody(item: PushablePermitCreate, eventType = "PERMIT_CREATED") {
   const restored = restoredModuleState(item.draft.workingState);
   const fields = restored.fields ?? {};
-  const permitType = item.draft.permitType ?? (item.draft.workingState.version === 2 ? item.draft.workingState.permitType : "GENERAL_WORK");
+  const working = item.draft.workingState;
+  const permitType = item.draft.permitType
+    ?? (working.version === 3
+      ? working.primaryClassification ?? working.permitType ?? "GENERAL_WORK"
+      : working.version === 2
+        ? working.permitType
+        : "GENERAL_WORK");
   const exclusions: Record<string, string> = {};
   for (const key of ["excludeOpening", "excludeContainment", "excludeEntry", "excludeIsolation", "excludeHotWork"]) {
     if (fields[key]) exclusions[key] = fields[key];
@@ -92,6 +103,15 @@ export function generalWorkPushBody(item: PushablePermitCreate, eventType = "PER
     const label = item?.trim();
     return label ? [label] : [];
   });
+  const otherAreaDescription = working.version === 2 || working.version === 3
+    ? working.otherAreaDescription ?? ""
+    : "";
+  const classifications = working.version === 3
+    ? working.classifications.map((item) => ({
+      code: item.code,
+      displayOrder: item.displayOrder,
+    }))
+    : [{ code: permitType, displayOrder: 0 }];
   return {
     events: [
       {
@@ -104,8 +124,10 @@ export function generalWorkPushBody(item: PushablePermitCreate, eventType = "PER
         deviceId: null,
         permit: {
           permitType,
+          classifications,
           areaId: item.draft.areaId,
           areaName: item.draft.areaName,
+          otherAreaDescription,
           equipmentTag: item.draft.equipmentTag,
           workOrder: item.draft.workOrder,
           jobDescription: item.draft.jobDescription,

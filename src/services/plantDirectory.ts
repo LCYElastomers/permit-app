@@ -1,6 +1,7 @@
 import { apiRequest } from "../lib/api/client";
 import { ApiError } from "../lib/api/errors";
 import { kindFromServerPermitType } from "./generalWorkDraft";
+import { formatAreaLabel } from "./plantAreas";
 import type { Permit, PermitStatus } from "../types";
 
 export interface PlantUser {
@@ -79,6 +80,13 @@ export interface PlantPermit {
   approvals: PlantApproval[];
   missing: string[];
   authorizationHistory?: PlantAuthorizationHistory[];
+  atmosphericRecorded?: boolean;
+  adminReviewState?: string | null;
+  equipmentOwner?: string | null;
+  permitReceiver?: string | null;
+  otherAreaDescription?: string | null;
+  assignments?: { qualification: string; displayName: string }[];
+  atmosphereFacts?: { name: string; label: string; value: string }[] | null;
 }
 
 const TOKEN = "permit-control-session";
@@ -186,6 +194,26 @@ export async function changePin(token: string, currentPin: string, newPin: strin
   });
 }
 
+export async function eligibleAssignees(token: string, qualification: string) {
+  const query = new URLSearchParams({ qualification });
+  return apiRequest<{ id: string; displayName: string; jobTitle: string; qualification: string; status: string }[]>(
+    `/api/v1/users/eligible?${query}`,
+    { headers: authHeaders(token) },
+  );
+}
+
+export async function correctPlantReadiness(
+  token: string,
+  permitId: string,
+  body: { code: string; value?: string; assigneeId?: string; acknowledgeAuthorization: boolean; fields?: { name: string; value: string }[] },
+) {
+  return apiRequest<PlantPermit>(`/api/v1/permits/${permitId}/readiness`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ ...body, deviceId: null }),
+  });
+}
+
 export async function listPlantUsers(token: string, search: string, enabled: "all" | "enabled" | "disabled") {
   const query = new URLSearchParams();
   if (search.trim()) query.set("search", search.trim());
@@ -275,11 +303,53 @@ export async function withdrawPlantAuthorization(token: string, id: string, pin:
   });
 }
 
-export async function actOnPlantPermit(token: string, id: string, action: "authorize" | "accept" | "activate", pin: string, revision: number, actingRole?: string) {
+export async function assignEquipmentOwner(token: string, id: string, assigneeId: string) {
+  await apiRequest<unknown>(`/api/v1/permits/${id}/equipment-owner`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ assigneeId }),
+  });
+}
+
+export async function acknowledgeEquipment(token: string, id: string, pin: string, revision: number) {
+  await apiRequest<unknown>(`/api/v1/permits/${id}/equipment-owner/acknowledge`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ pin, revision, deviceId: null }),
+  });
+}
+
+export async function signPlantCloseout(token: string, id: string, role: string, pin: string, revision: number) {
+  await apiRequest<unknown>(`/api/v1/permits/${id}/closeout/sign`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ role, pin, revision, deviceId: null }),
+  });
+}
+
+export async function copyPlantPermit(token: string, id: string) {
+  return apiRequest<{ permitId: string }>(`/api/v1/permits/${id}/copy`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({}),
+  });
+}
+
+export async function closePlantPermit(token: string, id: string, checklist: { code: string; completed: boolean; notApplicable: boolean }[], notes: string, pin: string, revision: number) {
+  await apiRequest<unknown>(`/api/v1/permits/${id}/close`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ checklist, notes, pin, revision, deviceId: null }),
+  });
+}
+
+export async function actOnPlantPermit(token: string, id: string, action: "authorize" | "accept" | "activate" | "issue" | "suspend" | "review" | "reauthorize", pin: string, revision: number, actingRole?: string, reason?: string) {
   await apiRequest<unknown>(`/api/v1/permits/${id}/${action}`, {
     method: "POST",
     headers: authHeaders(token),
-    body: JSON.stringify({ pin, revision, actingRole: actingRole ?? null, deviceId: null }),
+    body: JSON.stringify(action === "suspend"
+      ? { reason: reason ?? "", pin, revision, deviceId: null }
+      : { pin, revision, actingRole: actingRole ?? null, deviceId: null }),
   });
 }
 
@@ -311,7 +381,18 @@ export function pinMessage(error: unknown): string {
     case "capability-required":
       return "Your Permit Control roles do not allow this action.";
     case "permit-incomplete":
+    case "permit-not-ready":
       return "The permit is missing required preparation.";
+    case "closeout-incomplete":
+      return "Complete the closeout checklist before closing this Permit.";
+    case "closeout-signoff-required":
+      return "Equipment owner and permit receiver closeout sign-off are still required.";
+    case "equipment-owner-required":
+      return "Only the assigned equipment owner can confirm that sign-off.";
+    case "suspension-reason-required":
+      return "Choose the abnormal condition. Overnight reuse is not a suspension reason.";
+    case "review-not-waiting":
+      return "This closed Permit is not waiting for administrative review.";
     case "lifecycle-conflict":
       return "This permit is not in the right status for that action.";
     case "reason-required":
@@ -339,6 +420,12 @@ export function pinMessage(error: unknown): string {
       return "Add a work email before choosing email notices.";
     case "preference-invalid":
       return "That notification choice is not available.";
+    case "atmosphere-field-required":
+      return "Enter the atmospheric monitoring statement for this Permit.";
+    case "atmosphere-field-invalid":
+      return "That atmospheric monitoring field is not part of this Permit.";
+    case "atmosphere-value-invalid":
+      return "Atmospheric monitoring text is too long.";
     default:
       return "Permit Control could not complete that action.";
   }
@@ -356,6 +443,7 @@ export function onPlantPermitsChanged(listener: () => void): () => void {
 export function canPerform(user: PlantUser | null, role: string): boolean {
   if (!user) return false;
   if (user.roles.includes("SUPER_ADMIN")) return true;
+  if (role === "CLOSED_PERMIT_REVIEWER" && user.roles.includes("SAFETY")) return true;
   return user.roles.includes(role);
 }
 
@@ -369,7 +457,7 @@ export function permitFromPlant(record: PlantPermit): Permit {
     authority: "authoritative",
     serverPermitId: record.id,
     revision: String(record.revision).padStart(2, "0"),
-    area: record.areaName ?? "",
+    area: formatAreaLabel(record.areaName, record.otherAreaDescription) || record.areaName || "",
     equipment: record.equipmentTag ?? "",
     location: "",
     work: record.jobDescription,
@@ -408,6 +496,14 @@ export function permitFromPlant(record: PlantPermit): Permit {
       allowSelfAuthorization: record.allowSelfAuthorization ?? false,
       approvals: record.approvals,
       authorizationHistory: record.authorizationHistory ?? [],
+      atmosphericRecorded: record.atmosphericRecorded === true,
+      adminReviewState: record.adminReviewState ?? undefined,
+      equipmentOwner: record.equipmentOwner ?? null,
+      permitReceiver: record.permitReceiver ?? null,
+      otherAreaDescription: record.otherAreaDescription ?? null,
+      areaName: record.areaName ?? null,
+      assignments: record.assignments ?? [],
+      atmosphereFacts: record.atmosphereFacts ?? undefined,
     },
   };
 }

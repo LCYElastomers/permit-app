@@ -10,6 +10,20 @@ public enum AppRole
     CRAFT_RECEIVER,
     SAFETY,
     VIEWER,
+    CLOSED_PERMIT_REVIEWER,
+}
+
+public enum PermitAdminReviewState
+{
+    NONE,
+    AWAITING_REVIEW,
+    REVIEWED,
+}
+
+public enum PpeClassification
+{
+    PLANT_STANDARD,
+    ADDITIONAL,
 }
 
 public enum QualificationType

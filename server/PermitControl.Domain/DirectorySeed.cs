@@ -12,6 +12,7 @@ public static class DirectorySeed
     public static readonly Guid CraftReceiver = Guid.Parse("a0000006-0000-4000-8000-000000000006");
     public static readonly Guid Safety = Guid.Parse("a0000007-0000-4000-8000-000000000007");
     public static readonly Guid Viewer = Guid.Parse("a0000008-0000-4000-8000-000000000008");
+    public static readonly Guid ClosedPermitReviewer = Guid.Parse("a0000009-0000-4000-8000-000000000009");
 
     public static readonly Guid Bobby = Guid.Parse("b0000001-0000-4000-8000-000000000001");
     public static readonly Guid Patrick = Guid.Parse("b0000002-0000-4000-8000-000000000002");
@@ -32,6 +33,7 @@ public static class DirectorySeed
         Role(CraftReceiver, nameof(AppRole.CRAFT_RECEIVER)),
         Role(Safety, nameof(AppRole.SAFETY)),
         Role(Viewer, nameof(AppRole.VIEWER)),
+        Role(ClosedPermitReviewer, nameof(AppRole.CLOSED_PERMIT_REVIEWER)),
     ];
 
     public static IReadOnlyList<User> Users() =>

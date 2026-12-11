@@ -17,7 +17,8 @@ public sealed record AreaPreparation(AreaPreparationKind Kind, Guid Id, string N
 }
 
 /// <summary>
-/// Area name and identity rules. Areas have no enabled flag; the unique name is the current identity.
+/// Area name and identity rules. The Area UUID is the relational identity.
+/// Enabled controls picker visibility. DisplayOrder controls the confirmed plant catalog order.
 /// </summary>
 public static class AreaRegistration
 {

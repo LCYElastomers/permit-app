@@ -6,16 +6,16 @@ import { usePermits } from "../state/PermitStore";
 import type { PermitKind } from "../types";
 import { kindShort } from "../workflow";
 
-export type PermitFilter = "active" | "pending" | "suspended" | "expiring";
+export type PermitFilter = "active" | "closed" | "review" | "expiring";
 
 export function PermitStatusFilters({ current }: { current: PermitFilter }) {
   const { permits, go, showActive } = usePermits();
   const clock = usePlantClock();
   const snap = plantSnapshot(permits, clock.hm);
   const items: { id: PermitFilter; label: string; count: number; tone: string; open: () => void }[] = [
-    { id: "active", label: "ACTIVE", count: snap.active, tone: "ok", open: () => showActive("all") },
-    { id: "pending", label: "PENDING", count: snap.pending, tone: "warn", open: () => go("pending") },
-    { id: "suspended", label: "SUSPENDED", count: snap.suspended, tone: "alert", open: () => go("suspended") },
+    { id: "active", label: "ACTIVE", count: snap.active + snap.suspended, tone: "ok", open: () => showActive("all") },
+    { id: "closed", label: "CLOSED", count: snap.closed, tone: "neutral", open: () => go("suspended") },
+    { id: "review", label: "REVIEW", count: snap.review, tone: "warn", open: () => go("pending") },
     { id: "expiring", label: "EXPIRING", count: snap.expiring, tone: "warn", open: () => showActive("expiring") },
   ];
   return (

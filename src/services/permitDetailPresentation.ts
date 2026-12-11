@@ -21,6 +21,7 @@ const HISTORY_ACTIONS: Record<string, string> = {
   ACTIVATED: "Permit activated",
   PERMIT_ACTIVATED: "Permit activated",
   PERMIT_RETURNED_FOR_CORRECTION: "Returned for correction",
+  PERMIT_UPDATED: "Permit updated",
   RETURNED_FOR_CORRECTION: "Returned for correction",
   SUSPENDED: "Permit suspended",
   PERMIT_SUSPENDED: "Permit suspended",

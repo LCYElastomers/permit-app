@@ -1,0 +1,14 @@
+Assessment date: 2026-11-11
+Method: Review of API exception logging, Tauri log plugin, CredentialAudit / administration Audit helpers
+
+Observed:
+- API logs exception type for DB failures and full exception for unexpected errors server-side; client receives unexpected-error / database-unavailable only
+- CredentialAudit records PIN enroll/change/lock/unlock style events in domain model
+- AdministrationService writes audit rows for form publish and related admin actions
+- Tauri plugin-log uses Info in debug builds and Warn in release; local persistence failures log operation name and category codes without SQL text to the UI
+
+Gaps:
+- No centralized SIEM integration configured in-repo
+- Client logout does not create a server-side session revocation audit event
+- Unauthenticated permit/sync/PDF access would not be attributable to a user session
+- Log retention and integrity controls are outside repository scope

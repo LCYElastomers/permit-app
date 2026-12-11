@@ -11,6 +11,7 @@ public static class PermitCapabilities
         nameof(AppRole.CRAFT_RECEIVER),
         nameof(AppRole.SAFETY),
         nameof(AppRole.VIEWER),
+        nameof(AppRole.CLOSED_PERMIT_REVIEWER),
         nameof(AppRole.SUPER_ADMIN),
     ];
 
@@ -18,6 +19,11 @@ public static class PermitCapabilities
     {
         var held = roles as IReadOnlySet<string> ?? roles.ToHashSet(StringComparer.Ordinal);
         if (held.Contains(nameof(AppRole.SUPER_ADMIN)) && GrantedBySuperAdmin.Contains(capability))
+        {
+            return true;
+        }
+
+        if (capability == nameof(AppRole.CLOSED_PERMIT_REVIEWER) && held.Contains(nameof(AppRole.SAFETY)))
         {
             return true;
         }
@@ -76,7 +82,50 @@ public static class UserCodes
     }
 }
 
+/// <summary>
+/// User directory search. A numeric term matches a Permit Control ID only when it
+/// is the full four-digit suffix, so a short number does not match every nearby code.
+/// </summary>
+public static class UserDirectorySearch
+{
+    public static bool Matches(string? permitUserCode, string? displayName, string? windowsUsername, string? jobTitle, string? term)
+    {
+        if (string.IsNullOrWhiteSpace(term)) return true;
+        var needle = term.Trim();
+        return CodeMatches(permitUserCode, needle)
+            || Contains(displayName, needle)
+            || Contains(windowsUsername, needle)
+            || Contains(jobTitle, needle);
+    }
+
+    public static bool CodeMatches(string? permitUserCode, string term)
+    {
+        if (string.IsNullOrWhiteSpace(permitUserCode)) return false;
+        var needle = term.Trim();
+        if (needle.Length == 0) return false;
+        if (needle.All(char.IsDigit))
+            return needle.Length >= UserCodes.Width && permitUserCode.EndsWith(needle, StringComparison.OrdinalIgnoreCase);
+        return permitUserCode.Contains(needle, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool Contains(string? value, string term) =>
+        !string.IsNullOrEmpty(value) && value.Contains(term, StringComparison.OrdinalIgnoreCase);
+}
+
 public static class PermitPolicies
 {
     public const string AllowSelfAuthorization = "AllowSelfAuthorization";
+
+    /// <summary>
+    /// When true (default during transition), lifecycle sign-offs still require PIN.
+    /// When false, EXPLICIT_SESSION_CONFIRMATION is allowed per SignOffAssurance.
+    /// PIN enrollment, recovery, and shared-device switching remain available either way.
+    /// </summary>
+    public const string RequirePinForLifecycleSignOff = SignOffAssurance.RequirePinForLifecycleSignOff;
+}
+
+public static class EquipmentIntegrationCapabilities
+{
+    /// <summary>Admin-only CHECK CONNECTION / REFRESH EQUIPMENT.</summary>
+    public const string Manage = "EQUIPMENT_INTEGRATION_MANAGE";
 }

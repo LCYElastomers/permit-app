@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { checkingPlantLink, syncMayStart, type PlantLink, type PlantLinkSnapshot } from "../lib/connectivity";
 import { presentAreaCatalog, type AreaCatalog, type AreaRecord } from "./areas";
 import { refreshAreaCatalog } from "./areaRefresh";
+import { refreshEquipmentCatalog } from "./equipmentRefresh";
 import { listCachedAreas, notePlantContact, noteSyncCycle, onLocalStoreChanged, readLocalStatus, type LocalView } from "./localStore";
 import { pushGeneralWorkCreates, pushPermitRevisions, pushPermitSubmissions, type PushStep } from "./permitPush";
 import { startPlantLinkMonitor } from "./plantLink";
@@ -109,6 +110,19 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
           if (!stopped) setLocal({ status: "failed" });
           return;
         }
+      }
+      if (stopped || signal.aborted || !syncMayStart(linkRef.current)) {
+        await noteSyncCycle("stopped").catch(() => undefined);
+        if (!stopped) setSyncProgress(null);
+        return;
+      }
+      const equipmentOutcome = await refreshEquipmentCatalog({ link: linkRef.current, signal });
+      if (stopped) return;
+      if (equipmentOutcome === "storage-failed") {
+        await noteSyncCycle("stopped").catch(() => undefined);
+        setLocal({ status: "failed" });
+        setSyncProgress(null);
+        return;
       }
       if (stopped || signal.aborted || !syncMayStart(linkRef.current)) {
         await noteSyncCycle("stopped").catch(() => undefined);

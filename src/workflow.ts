@@ -197,6 +197,7 @@ export function emptyDraft(kind: PermitKind = "general"): PermitDraft {
     step: 0,
     area: "",
     areaId: "",
+    otherAreaDescription: "",
     place: "",
     workOrder: "",
     description: "",
@@ -251,6 +252,7 @@ export function canSubmitForReview(draft: PermitDraft): boolean {
 export function preparationGaps(draft: PermitDraft): string[] {
   const missing: string[] = [];
   if (!draft.area) missing.push("Area");
+  if (draft.area === "Other" && !draft.otherAreaDescription.trim()) missing.push("Other Area Description");
   if (!draft.place.trim()) missing.push("Equipment / location");
   if (!draft.description.trim()) missing.push("Job description");
   if (!draft.workOrder.trim()) missing.push("Work order");

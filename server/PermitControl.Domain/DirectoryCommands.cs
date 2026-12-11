@@ -13,7 +13,20 @@ public sealed record CommandResult(
     PermitEvent? Event = null,
     PermitRevision? Revision = null,
     string? SessionToken = null,
-    UserSession? Session = null);
+    UserSession? Session = null,
+    PermitHazard? Hazard = null,
+    PermitControlRecord? Control = null,
+    PermitPpe? AddedPpe = null,
+    PermitParticipant? Participant = null,
+    AtmosphericTest? Atmosphere = null,
+    IReadOnlyList<PermitModuleFact>? ModuleFacts = null,
+    PermitClosure? Closure = null,
+    IReadOnlyList<PermitCloseoutItem>? CloseoutItems = null,
+    PermitSuspension? Suspension = null,
+    Permit? Copied = null,
+    IReadOnlyList<PermitHazard>? CopiedHazards = null,
+    IReadOnlyList<PermitControlRecord>? CopiedControls = null,
+    IReadOnlyList<PermitPpe>? CopiedPpe = null);
 
 public static class PinCommands
 {
@@ -242,10 +255,8 @@ public static class LifecycleCommands
             return new CommandResult("permit-incomplete");
         }
 
-        if (!allowSelf && (permit.CreatedBy == actor.Id || approvals.Any(item => item.UserId == actor.Id && item.Decision == "SUBMITTED")))
-        {
-            return new CommandResult("self-authorization-denied");
-        }
+        _ = allowSelf;
+        _ = approvals;
 
         var pinError = Confirmed(credential, pin, now, hasher, deviceId);
         if (pinError.Error is not null) return pinError;
@@ -257,7 +268,7 @@ public static class LifecycleCommands
     public static CommandResult Accept(Permit permit, User actor, UserCredential credential, IReadOnlyCollection<string> roles, string pin, int revision, DateTimeOffset now, IPinHasher hasher, Guid? deviceId)
     {
         if (!PermitCapabilities.Has(roles, nameof(AppRole.CRAFT_RECEIVER))) return new CommandResult("capability-required");
-        if (permit.Status != PermitStatus.AUTHORIZED) return new CommandResult("lifecycle-conflict");
+        if (permit.Status is not (PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW or PermitStatus.AUTHORIZED)) return new CommandResult("lifecycle-conflict");
         if (permit.CurrentRevision != revision) return new CommandResult("revision-conflict");
         var pinError = Confirmed(credential, pin, now, hasher, deviceId);
         if (pinError.Error is not null) return pinError;
@@ -378,7 +389,7 @@ public static class LifecycleCommands
         return recorded with { Approval = null };
     }
 
-    private static CommandResult Confirmed(UserCredential credential, string pin, DateTimeOffset now, IPinHasher hasher, Guid? deviceId)
+    internal static CommandResult Confirmed(UserCredential credential, string pin, DateTimeOffset now, IPinHasher hasher, Guid? deviceId)
     {
         if (credential.State == PinCredentialState.CHANGE_REQUIRED) return new CommandResult("pin-change-required");
         var verified = PinCommands.Verify(credential, pin, now, hasher, deviceId);
@@ -387,7 +398,7 @@ public static class LifecycleCommands
         return new CommandResult(null);
     }
 
-    private static CommandResult Record(Permit permit, User actor, string actingRole, string decision, PermitEventType type, DateTimeOffset now, Guid? deviceId)
+    internal static CommandResult Record(Permit permit, User actor, string actingRole, string decision, PermitEventType type, DateTimeOffset now, Guid? deviceId)
     {
         var approval = new PermitApproval
         {

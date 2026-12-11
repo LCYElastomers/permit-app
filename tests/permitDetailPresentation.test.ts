@@ -42,19 +42,19 @@ const authorizer = (revision: number, at: string, name = "Bobby Fitzgerald"): Ap
 });
 
 describe("permit detail next action", () => {
-  it("offers Authorize Permit to an eligible authorizer on pending review", () => {
-    const prompt = lifecyclePrompt({ ...ready, status: "PENDING_REVIEW" });
-    expect(prompt.action).toBe("authorize");
+  it("offers Authorize Permit to an eligible authorizer when preparation and sign-off are complete", () => {
+    const prompt = lifecyclePrompt({ ...ready, status: "PENDING_REVIEW", equipmentOwnerReady: true, receiverAccepted: true });
+    expect(prompt.action).toBe("issue");
     expect(prompt.actionLabel).toBe("AUTHORIZE PERMIT");
-    expect(prompt.nextTitle).toBe("AUTHORIZE PERMIT");
+    expect(prompt.nextTitle).toBe("READY TO AUTHORIZE");
     expect(prompt.withdraw).toBe(false);
   });
 
   it("keeps authorization available when the acting user is a super administrator", () => {
     const user = { roles: ["SUPER_ADMIN"] } as PlantUser;
     expect(canPerform(user, "PERMIT_AUTHORIZER")).toBe(true);
-    const prompt = lifecyclePrompt({ ...ready, status: "PENDING_REVIEW", canAuthorize: canPerform(user, "PERMIT_AUTHORIZER") });
-    expect(prompt.action).toBe("authorize");
+    const prompt = lifecyclePrompt({ ...ready, status: "PENDING_REVIEW", canAuthorize: canPerform(user, "PERMIT_AUTHORIZER"), equipmentOwnerReady: true, receiverAccepted: true });
+    expect(prompt.action).toBe("issue");
     expect(prompt.actionLabel).toBe("AUTHORIZE PERMIT");
   });
 
@@ -216,6 +216,7 @@ describe("permit detail presentation structure", () => {
     expect(css).toContain(".composition-portrait .next-action { align-items: flex-start; text-align: left; }");
     expect(panel).toContain("Permit actions");
     expect(panel).toContain("Required before activation");
-    expect(panel).toContain("personnelReadiness");
+    expect(panel).toContain("buildReadinessIssues");
+    expect(panel).toContain("Save & return to permit");
   });
 });

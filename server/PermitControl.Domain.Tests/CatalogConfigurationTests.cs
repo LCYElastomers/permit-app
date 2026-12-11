@@ -18,6 +18,11 @@ public sealed class CatalogConfigurationTests
         Assert.Equal("area-history-preserved", CatalogRules.AreaChange(true, "Unit 1", "Unit 2"));
         Assert.Null(CatalogRules.AreaChange(true, "Unit 1", "Unit 1"));
         Assert.Null(CatalogRules.AreaChange(false, "Unit 1", "Unit 2"));
+        Assert.Equal("area-not-selectable", CatalogRules.AreaActivation("Tank Farm", true));
+        Assert.Equal("area-not-selectable", CatalogRules.AreaActivation("Unit 1", true));
+        Assert.Null(CatalogRules.AreaActivation("Tank Farm", false));
+        Assert.Null(CatalogRules.AreaActivation("Reaction Lab", true));
+        Assert.Null(CatalogRules.AreaActivation("Other", true));
     }
 
     [Fact]

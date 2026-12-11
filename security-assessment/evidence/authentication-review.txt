@@ -1,0 +1,21 @@
+Assessment date: 2026-11-11
+Method: Static review of IdentityController, DirectoryService, DirectoryWorld, PinPolicy, identity.tsx, plantDirectory.ts
+
+Observed controls:
+- PIN hashing uses Argon2id (Isopoh) with random salt; PIN plaintext is not stored (PinPolicy.cs).
+- PIN format length 6, weak-PIN denylist, failed-attempt lockout (5 / 15 minutes), history depth 3, minimum age 24h.
+- Session tokens are 32 random bytes, stored as SHA-256 hash in UserSessions, 12-hour expiry.
+- Sensitive lifecycle actions re-check PIN and roles in domain commands.
+- Client stores bearer token in sessionStorage key permit-control-session (not localStorage).
+
+Confirmed weaknesses:
+- POST /api/v1/identity/sessions accepts client-supplied WindowsDomain/WindowsUsername and, on unique map, issues a bearer session with no PIN (DirectoryService.OpenWindowsAsync; IdentityController.Open).
+- Client obtains USERNAME/USERDOMAIN via Tauri command and posts them; the API does not verify a Windows/Kerberos assertion.
+- loadChoices path can open sessions with empty username and receive the enabled user directory for selection.
+- clearSession removes only client storage; no server RevokedAt update was found.
+
+Evidence references:
+- server/PermitControl.Api/Controllers/IdentityController.cs:12-21
+- server/PermitControl.Infrastructure/Directory/DirectoryService.cs:14-32, 566-572
+- server/PermitControl.Domain/PinPolicy.cs
+- src/services/identity.tsx:67-86, 133-136

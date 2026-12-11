@@ -1,0 +1,11 @@
+﻿Assessment date: 2026-11-11
+Command: npm test -- tests/security
+Exit code: 0
+Result: 3 files / 4 tests passed
+Tests:
+- SEC-TEST-001 API HTTPS default
+- SEC-TEST-002 API timeout bound
+- SEC-TEST-003 sessionStorage-only bearer storage
+- SEC-TEST-004 Plant Link READY-only sync gate
+Demonstrates: Selected client-side secure defaults remain encoded in unit tests.
+Does not demonstrate: Server endpoint authorization or spoofing resistance.

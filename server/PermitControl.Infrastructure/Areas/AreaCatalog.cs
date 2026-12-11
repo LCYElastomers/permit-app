@@ -15,7 +15,8 @@ public sealed class AreaCatalog(PermitDbContext database) : IAreaCatalog
             var rows = await database.Areas
                 .AsNoTracking()
                 .Where(area => area.Enabled)
-                .OrderBy(area => area.Name)
+                .OrderBy(area => area.DisplayOrder)
+                .ThenBy(area => area.Name)
                 .ThenBy(area => area.Id)
                 .Select(area => new AreaResponse(area.Id, area.Name))
                 .ToListAsync(cancellationToken);
@@ -50,7 +51,15 @@ public sealed class AreaCatalog(PermitDbContext database) : IAreaCatalog
             return decision;
         }
 
-        database.Areas.Add(new Area { Id = decision.Id, Name = decision.Name });
+        var confirmed = PlantAreas.TryGetConfirmed(decision.Name, out _, out var displayOrder);
+        database.Areas.Add(new Area
+        {
+            Id = decision.Id,
+            Name = decision.Name,
+            Enabled = confirmed,
+            DisplayOrder = displayOrder,
+            UpdatedAt = DateTimeOffset.UtcNow,
+        });
         try
         {
             await database.SaveChangesAsync(cancellationToken);

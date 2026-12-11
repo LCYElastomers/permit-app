@@ -1,0 +1,9 @@
+﻿Assessment date: 2026-11-11
+Command: npm audit
+Exit code: 1
+Summary: 10 moderate severity vulnerabilities
+Root advisory: GHSA-g3hv-75wg-m249 (minimatch DoS via globparts amplification)
+Affected path: eslint / typescript-eslint toolchain (devDependency)
+Runtime relevance: Development/lint tooling only; not shipped in Tauri production frontend dependencies as a direct runtime path for plant operators.
+Validation status: Likely false-positive for production runtime impact; still track for developer workstation supply chain hygiene.
+Recommended: Upgrade eslint/typescript-eslint when compatible; avoid npm audit fix --force without review.

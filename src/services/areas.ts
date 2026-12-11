@@ -1,3 +1,5 @@
+import { sortAreasByPlantOrder } from "./plantAreas";
+
 const AREA_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const AREA_NAME_MAX = 120;
 
@@ -30,7 +32,7 @@ export function parseAreaList(value: unknown): AreaRecord[] | null {
     names.add(name);
     areas.push({ id: record.id, name });
   }
-  return areas;
+  return sortAreasByPlantOrder(areas);
 }
 
 export function presentAreaCatalog(
@@ -41,7 +43,7 @@ export function presentAreaCatalog(
   if (store === "failed") return { status: "storage-failed" };
   if (store === "checking" || areas === null) return { status: "loading" };
   if (areas.length === 0 && referenceAreasSyncedAt === null) return { status: "unsynchronized" };
-  return { status: "ready", areas };
+  return { status: "ready", areas: sortAreasByPlantOrder(areas) };
 }
 
 export const AREA_PICKER_EMPTY =
