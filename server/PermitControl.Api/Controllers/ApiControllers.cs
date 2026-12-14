@@ -156,6 +156,7 @@ public sealed class SyncController(IDatabaseAvailability database, IGeneralWorkS
                     EquipmentSystem = permit.EquipmentSystem,
                     ServiceProcess = permit.ServiceProcess,
                     MaterialInService = permit.MaterialInService,
+                    MaterialsBeingUsed = permit.MaterialsBeingUsed,
                     Coordination = permit.Coordination,
                     HeightControls = permit.HeightControls,
                     Exclusions = permit.Exclusions,

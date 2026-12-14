@@ -28,32 +28,44 @@ public sealed class PermitLifecycleController(IDatabaseAvailability database, IP
         Act(() => directory.SubmitAsync(Token(), id, request.DeviceId, cancellationToken));
 
     [HttpPost("{id:guid}/issue")]
-    public Task<ActionResult> Issue(Guid id, [FromBody] PinLifecycleRequest request, CancellationToken cancellationToken) =>
-        Act(() => directory.IssueAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+    public Task<ActionResult> Issue(Guid id, [FromBody] LifecycleConfirmRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.IssueAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, request.ConfirmationMethod, cancellationToken));
 
     [HttpPost("{id:guid}/equipment-owner")]
     public Task<ActionResult> AssignEquipmentOwner(Guid id, [FromBody] AssigneeRequest request, CancellationToken cancellationToken) =>
         Act(() => directory.AssignEquipmentOwnerAsync(Token(), id, request.AssigneeId, cancellationToken));
 
+    [HttpPost("{id:guid}/permit-receiver")]
+    public Task<ActionResult> AssignPermitReceiver(Guid id, [FromBody] AssigneeRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.AssignPermitReceiverAsync(Token(), id, request.AssigneeId, cancellationToken));
+
+    [HttpPost("{id:guid}/supervisor-on-duty")]
+    public Task<ActionResult> AssignSupervisorOnDuty(Guid id, [FromBody] AssigneeRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.AssignSupervisorOnDutyAsync(Token(), id, request.AssigneeId, cancellationToken));
+
     [HttpPost("{id:guid}/equipment-owner/acknowledge")]
-    public Task<ActionResult> AcknowledgeEquipment(Guid id, [FromBody] PinLifecycleRequest request, CancellationToken cancellationToken) =>
-        Act(() => directory.AcknowledgeEquipmentAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+    public Task<ActionResult> AcknowledgeEquipment(Guid id, [FromBody] LifecycleConfirmRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.AcknowledgeEquipmentAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, request.ConfirmationMethod, cancellationToken));
+
+    [HttpPost("{id:guid}/specialty/acknowledge")]
+    public Task<ActionResult> AcknowledgeSpecialty(Guid id, [FromBody] SpecialtySignOffRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.AcknowledgeSpecialtyAsync(Token(), id, request.Qualification, request.Pin, request.Revision, request.DeviceId, request.ConfirmationMethod, cancellationToken));
 
     [HttpPost("{id:guid}/reauthorize")]
-    public Task<ActionResult> Reauthorize(Guid id, [FromBody] PinLifecycleRequest request, CancellationToken cancellationToken) =>
-        Act(() => directory.ReauthorizeAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+    public Task<ActionResult> Reauthorize(Guid id, [FromBody] LifecycleConfirmRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.ReauthorizeAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, request.ConfirmationMethod, cancellationToken));
 
     [HttpPost("{id:guid}/suspend")]
     public Task<ActionResult> Suspend(Guid id, [FromBody] SuspendPermitRequest request, CancellationToken cancellationToken) =>
-        Act(() => directory.SuspendPermitAsync(Token(), id, request.Reason, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+        Act(() => directory.SuspendPermitAsync(Token(), id, request.Reason, request.Pin, request.Revision, request.DeviceId, request.ConfirmationMethod, cancellationToken));
 
     [HttpPost("{id:guid}/closeout/sign")]
     public Task<ActionResult> SignCloseout(Guid id, [FromBody] CloseoutSignRequest request, CancellationToken cancellationToken) =>
-        Act(() => directory.SignCloseoutAsync(Token(), id, request.Role, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+        Act(() => directory.SignCloseoutAsync(Token(), id, request.Role, request.Pin, request.Revision, request.DeviceId, request.ConfirmationMethod, cancellationToken));
 
     [HttpPost("{id:guid}/close")]
     public Task<ActionResult> Close(Guid id, [FromBody] ClosePermitRequest request, CancellationToken cancellationToken) =>
-        Act(() => directory.ClosePermitAsync(Token(), id, request.Checklist, request.Notes, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+        Act(() => directory.ClosePermitAsync(Token(), id, request.Checklist, request.Notes, request.Pin, request.Revision, request.DeviceId, request.ConfirmationMethod, cancellationToken));
 
     [HttpPost("{id:guid}/copy")]
     public async Task<ActionResult> Copy(Guid id, CancellationToken cancellationToken)
@@ -71,16 +83,16 @@ public sealed class PermitLifecycleController(IDatabaseAvailability database, IP
     }
 
     [HttpPost("{id:guid}/review")]
-    public Task<ActionResult> Review(Guid id, [FromBody] PinLifecycleRequest request, CancellationToken cancellationToken) =>
-        Act(() => directory.MarkReviewedAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+    public Task<ActionResult> Review(Guid id, [FromBody] LifecycleConfirmRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.MarkReviewedAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, request.ConfirmationMethod, cancellationToken));
 
     [HttpPost("{id:guid}/authorize")]
     public Task<ActionResult> Authorize(Guid id, [FromBody] PinLifecycleRequest request, CancellationToken cancellationToken) =>
         Act(() => directory.AuthorizeAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, cancellationToken));
 
     [HttpPost("{id:guid}/accept")]
-    public Task<ActionResult> Accept(Guid id, [FromBody] PinLifecycleRequest request, CancellationToken cancellationToken) =>
-        Act(() => directory.AcceptAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, cancellationToken));
+    public Task<ActionResult> Accept(Guid id, [FromBody] LifecycleConfirmRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.AcceptAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, request.ConfirmationMethod, cancellationToken));
 
     [HttpPost("{id:guid}/return-for-correction")]
     public Task<ActionResult> ReturnForCorrection(Guid id, [FromBody] RevisionRequest request, CancellationToken cancellationToken) =>
@@ -153,11 +165,13 @@ public sealed class PermitLifecycleController(IDatabaseAvailability database, IP
 public sealed record LifecycleRequest(Guid? DeviceId);
 public sealed record RevisionRequest(int Revision, Guid? DeviceId);
 public sealed record PinLifecycleRequest(string Pin, int Revision, Guid? DeviceId);
+public sealed record LifecycleConfirmRequest(int Revision, Guid? DeviceId, string? Pin = null, string? ConfirmationMethod = null);
+public sealed record SpecialtySignOffRequest(string Qualification, int Revision, Guid? DeviceId, string? Pin = null, string? ConfirmationMethod = null);
 public sealed record ActivateRequest(string Pin, int Revision, string? ActingRole, Guid? DeviceId);
 public sealed record WithdrawAuthorizationRequest(string Pin, int Revision, string? Reason, string? Comments, Guid? DeviceId);
 public sealed record AssigneeRequest(Guid AssigneeId);
-public sealed record SuspendPermitRequest(string Reason, string Pin, int Revision, Guid? DeviceId);
-public sealed record CloseoutSignRequest(string Role, string Pin, int Revision, Guid? DeviceId);
-public sealed record ClosePermitRequest(IReadOnlyList<CloseoutAnswer> Checklist, string? Notes, string Pin, int Revision, Guid? DeviceId);
+public sealed record SuspendPermitRequest(string Reason, int Revision, Guid? DeviceId, string? Pin = null, string? ConfirmationMethod = null);
+public sealed record CloseoutSignRequest(string Role, int Revision, Guid? DeviceId, string? Pin = null, string? ConfirmationMethod = null);
+public sealed record ClosePermitRequest(IReadOnlyList<CloseoutAnswer> Checklist, string? Notes, int Revision, Guid? DeviceId, string? Pin = null, string? ConfirmationMethod = null);
 public sealed record ReadinessFieldRequest(string Name, string? Value);
 public sealed record ReadinessCorrectionRequest(string Code, string? Value, Guid? AssigneeId, bool AcknowledgeAuthorization, Guid? DeviceId, IReadOnlyList<ReadinessFieldRequest>? Fields = null);

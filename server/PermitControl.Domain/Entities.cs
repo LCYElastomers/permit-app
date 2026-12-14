@@ -129,6 +129,8 @@ public sealed class PermitEvent
     public string? JobTitleSnapshot { get; set; }
     public string? ActingRole { get; set; }
     public string? WindowsUsernameSnapshot { get; set; }
+    public string? ConfirmationMethod { get; set; }
+    public Guid? SessionId { get; set; }
     public Permit? Permit { get; set; }
 }
 
@@ -156,6 +158,8 @@ public sealed class PermitApproval
     public string? JobTitleSnapshot { get; set; }
     public string? ActingRole { get; set; }
     public string? WindowsUsernameSnapshot { get; set; }
+    public string? ConfirmationMethod { get; set; }
+    public Guid? SessionId { get; set; }
     public Permit? Permit { get; set; }
 }
 

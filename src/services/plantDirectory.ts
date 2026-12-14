@@ -108,7 +108,7 @@ export function storeSessionToken(token: string | null) {
   }
 }
 
-function authHeaders(token: string): HeadersInit {
+export function authHeaders(token: string): HeadersInit {
   return { Authorization: `Bearer ${token}` };
 }
 
@@ -311,19 +311,77 @@ export async function assignEquipmentOwner(token: string, id: string, assigneeId
   });
 }
 
-export async function acknowledgeEquipment(token: string, id: string, pin: string, revision: number) {
+export async function acknowledgeEquipment(
+  token: string,
+  id: string,
+  revision: number,
+  options: { pin?: string | null; confirmationMethod?: string | null } = {},
+) {
   await apiRequest<unknown>(`/api/v1/permits/${id}/equipment-owner/acknowledge`, {
     method: "POST",
     headers: authHeaders(token),
-    body: JSON.stringify({ pin, revision, deviceId: null }),
+    body: JSON.stringify({
+      pin: options.pin ?? null,
+      confirmationMethod: options.confirmationMethod ?? null,
+      revision,
+      deviceId: null,
+    }),
   });
 }
 
-export async function signPlantCloseout(token: string, id: string, role: string, pin: string, revision: number) {
+export async function assignPermitReceiver(token: string, id: string, assigneeId: string) {
+  await apiRequest<unknown>(`/api/v1/permits/${id}/permit-receiver`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ assigneeId }),
+  });
+}
+
+export async function assignSupervisorOnDuty(token: string, id: string, assigneeId: string) {
+  await apiRequest<unknown>(`/api/v1/permits/${id}/supervisor-on-duty`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ assigneeId }),
+  });
+}
+
+export async function acknowledgeSpecialty(
+  token: string,
+  id: string,
+  qualification: string,
+  revision: number,
+  options: { pin?: string | null; confirmationMethod?: string | null } = {},
+) {
+  await apiRequest<unknown>(`/api/v1/permits/${id}/specialty/acknowledge`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({
+      qualification,
+      pin: options.pin ?? null,
+      confirmationMethod: options.confirmationMethod ?? null,
+      revision,
+      deviceId: null,
+    }),
+  });
+}
+
+export async function signPlantCloseout(
+  token: string,
+  id: string,
+  role: string,
+  revision: number,
+  options: { pin?: string | null; confirmationMethod?: string | null } = {},
+) {
   await apiRequest<unknown>(`/api/v1/permits/${id}/closeout/sign`, {
     method: "POST",
     headers: authHeaders(token),
-    body: JSON.stringify({ role, pin, revision, deviceId: null }),
+    body: JSON.stringify({
+      role,
+      pin: options.pin ?? null,
+      confirmationMethod: options.confirmationMethod ?? null,
+      revision,
+      deviceId: null,
+    }),
   });
 }
 
@@ -335,21 +393,52 @@ export async function copyPlantPermit(token: string, id: string) {
   });
 }
 
-export async function closePlantPermit(token: string, id: string, checklist: { code: string; completed: boolean; notApplicable: boolean }[], notes: string, pin: string, revision: number) {
+export async function closePlantPermit(
+  token: string,
+  id: string,
+  checklist: { code: string; completed: boolean; notApplicable: boolean }[],
+  notes: string,
+  revision: number,
+  options: { pin?: string | null; confirmationMethod?: string | null } = {},
+) {
   await apiRequest<unknown>(`/api/v1/permits/${id}/close`, {
     method: "POST",
     headers: authHeaders(token),
-    body: JSON.stringify({ checklist, notes, pin, revision, deviceId: null }),
+    body: JSON.stringify({
+      checklist,
+      notes,
+      pin: options.pin ?? null,
+      confirmationMethod: options.confirmationMethod ?? null,
+      revision,
+      deviceId: null,
+    }),
   });
 }
 
-export async function actOnPlantPermit(token: string, id: string, action: "authorize" | "accept" | "activate" | "issue" | "suspend" | "review" | "reauthorize", pin: string, revision: number, actingRole?: string, reason?: string) {
+export async function actOnPlantPermit(
+  token: string,
+  id: string,
+  action: "authorize" | "accept" | "activate" | "issue" | "suspend" | "review" | "reauthorize",
+  revision: number,
+  options: {
+    pin?: string | null;
+    confirmationMethod?: string | null;
+    actingRole?: string;
+    reason?: string;
+  } = {},
+) {
+  const pin = options.pin ?? null;
+  const confirmationMethod = options.confirmationMethod ?? null;
   await apiRequest<unknown>(`/api/v1/permits/${id}/${action}`, {
     method: "POST",
     headers: authHeaders(token),
-    body: JSON.stringify(action === "suspend"
-      ? { reason: reason ?? "", pin, revision, deviceId: null }
-      : { pin, revision, actingRole: actingRole ?? null, deviceId: null }),
+    body: JSON.stringify(
+      action === "suspend"
+        ? { reason: options.reason ?? "", pin, confirmationMethod, revision, deviceId: null }
+        : action === "activate" || action === "authorize"
+          ? { pin: pin ?? "", revision, actingRole: options.actingRole ?? null, deviceId: null }
+          : { pin, confirmationMethod, revision, actingRole: options.actingRole ?? null, deviceId: null },
+    ),
   });
 }
 
@@ -389,6 +478,18 @@ export function pinMessage(error: unknown): string {
       return "Equipment owner and permit receiver closeout sign-off are still required.";
     case "equipment-owner-required":
       return "Only the assigned equipment owner can confirm that sign-off.";
+    case "equipment-owner-signoff-required":
+      return "Equipment Owner sign-off required.";
+    case "permit-receiver-signoff-required":
+      return "Permit Receiver sign-off required.";
+    case "specialty-signoff-required":
+      return "Specialty personnel acknowledgement required.";
+    case "permit-receiver-required":
+      return "Only the assigned Permit Receiver can accept this Permit.";
+    case "signer-mismatch":
+      return "Sign-off must use the authenticated acting user.";
+    case "pin-required":
+      return "A Permit Control PIN is required for this action.";
     case "suspension-reason-required":
       return "Choose the abnormal condition. Overnight reuse is not a suspension reason.";
     case "review-not-waiting":

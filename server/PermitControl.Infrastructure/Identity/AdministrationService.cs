@@ -25,7 +25,9 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
             "work-types" => await database.WorkTypes.AsNoTracking().OrderBy(item => item.DisplayOrder).Select(item => new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, null)).ToListAsync(cancellationToken),
             "hazards" => await database.HazardDefinitions.AsNoTracking().OrderBy(item => item.DisplayOrder).Select(item => new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, item.ApplicablePermitTypes)).ToListAsync(cancellationToken),
             "controls" => await database.ControlDefinitions.AsNoTracking().OrderBy(item => item.DisplayOrder).Select(item => new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, item.ApplicablePermitTypes)).ToListAsync(cancellationToken),
-            "ppe" => await database.PpeDefinitions.AsNoTracking().OrderBy(item => item.DisplayOrder).Select(item => new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, null)).ToListAsync(cancellationToken),
+            "ppe" => await database.PpeDefinitions.AsNoTracking().OrderBy(item => item.DisplayOrder).Select(item => new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, item.Classification.ToString())).ToListAsync(cancellationToken),
+            "fire-extinguishers" => await database.FireExtinguisherDefinitions.AsNoTracking().OrderBy(item => item.DisplayOrder).Select(item => new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, null)).ToListAsync(cancellationToken),
+            "work-platforms" => await database.WorkPlatformDefinitions.AsNoTracking().OrderBy(item => item.DisplayOrder).Select(item => new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, null)).ToListAsync(cancellationToken),
             "templates" => await database.PermitTemplates.AsNoTracking().OrderBy(item => item.Name).Select(item => new CatalogItemView(item.Id, item.PermitType, item.Name, item.Description, item.Enabled, item.Version, item.DefaultAreaId.ToString())).ToListAsync(cancellationToken),
             _ => throw new DirectoryRejected("catalog-invalid"),
         };
@@ -47,6 +49,8 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
             "hazards" => await SaveCodedAsync(edit, now, "hazard", cancellationToken),
             "controls" => await SaveCodedAsync(edit, now, "control", cancellationToken),
             "ppe" => await SaveCodedAsync(edit, now, "ppe", cancellationToken),
+            "fire-extinguishers" => await SaveExtinguisherOrPlatformAsync(edit, now, "fire-extinguisher", cancellationToken),
+            "work-platforms" => await SaveExtinguisherOrPlatformAsync(edit, now, "work-platform", cancellationToken),
             "templates" => await SaveTemplateAsync(edit, now, cancellationToken),
             _ => ("catalog-invalid", null),
         };
@@ -280,7 +284,8 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
         if (kind == "work-type") return await SaveWorkTypeAsync(edit, code, now, cancellationToken);
         if (kind == "hazard") return await SaveHazardAsync(edit, code, now, cancellationToken);
         if (kind == "control") return await SaveControlAsync(edit, code, now, cancellationToken);
-        return await SavePpeAsync(edit, code, now, cancellationToken);
+        if (kind == "ppe") return await SavePpeAsync(edit, code, now, cancellationToken);
+        return ("catalog-invalid", null);
     }
 
     private async Task<(string? Error, CatalogItemView? Item)> SaveWorkTypeAsync(CatalogEdit edit, string code, DateTimeOffset now, CancellationToken cancellationToken)
@@ -342,6 +347,7 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
 
     private async Task<(string? Error, CatalogItemView? Item)> SavePpeAsync(CatalogEdit edit, string code, DateTimeOffset now, CancellationToken cancellationToken)
     {
+        var classification = ParsePpeClassification(edit.ParentId);
         if (edit.Id is Guid id)
         {
             var item = await database.PpeDefinitions.FirstOrDefaultAsync(row => row.Id == id, cancellationToken) ?? throw new DirectoryRejected("not-found");
@@ -349,14 +355,74 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
             item.Description = edit.Detail?.Trim();
             item.Enabled = edit.Enabled;
             item.DisplayOrder = edit.DisplayOrder;
+            item.Classification = classification;
+            item.IsPlaceholder = false;
+            item.UpdatedAt = now;
+            return (null, new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, item.Classification.ToString()));
+        }
+
+        var created = new PpeDefinition
+        {
+            Id = Guid.NewGuid(),
+            Code = code,
+            Name = edit.Name.Trim(),
+            Description = edit.Detail?.Trim(),
+            Enabled = edit.Enabled,
+            DisplayOrder = edit.DisplayOrder,
+            Classification = classification,
+            IsPlaceholder = false,
+            CreatedAt = now,
+        };
+        database.PpeDefinitions.Add(created);
+        return (null, new CatalogItemView(created.Id, created.Code, created.Name, created.Description, created.Enabled, created.DisplayOrder, created.Classification.ToString()));
+    }
+
+    private async Task<(string? Error, CatalogItemView? Item)> SaveExtinguisherOrPlatformAsync(CatalogEdit edit, DateTimeOffset now, string kind, CancellationToken cancellationToken)
+    {
+        if (CatalogRules.Code(edit.Code) is { } codeError) return (codeError, null);
+        var code = edit.Code.Trim().ToUpperInvariant();
+        if (kind == "fire-extinguisher")
+        {
+            if (edit.Id is Guid id)
+            {
+                var item = await database.FireExtinguisherDefinitions.FirstOrDefaultAsync(row => row.Id == id, cancellationToken) ?? throw new DirectoryRejected("not-found");
+                item.Name = edit.Name.Trim();
+                item.Description = edit.Detail?.Trim();
+                item.Enabled = edit.Enabled;
+                item.DisplayOrder = edit.DisplayOrder;
+                item.IsPlaceholder = false;
+                item.UpdatedAt = now;
+                return (null, new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, null));
+            }
+
+            if (await database.FireExtinguisherDefinitions.AnyAsync(row => row.Code == code, cancellationToken)) return ("code-invalid", null);
+            var created = new FireExtinguisherDefinition { Id = Guid.NewGuid(), Code = code, Name = edit.Name.Trim(), Description = edit.Detail?.Trim(), Enabled = edit.Enabled, DisplayOrder = edit.DisplayOrder, IsPlaceholder = false, CreatedAt = now };
+            database.FireExtinguisherDefinitions.Add(created);
+            return (null, new CatalogItemView(created.Id, created.Code, created.Name, created.Description, created.Enabled, created.DisplayOrder, null));
+        }
+
+        if (edit.Id is Guid platformId)
+        {
+            var item = await database.WorkPlatformDefinitions.FirstOrDefaultAsync(row => row.Id == platformId, cancellationToken) ?? throw new DirectoryRejected("not-found");
+            item.Name = edit.Name.Trim();
+            item.Description = edit.Detail?.Trim();
+            item.Enabled = edit.Enabled;
+            item.DisplayOrder = edit.DisplayOrder;
+            item.IsPlaceholder = false;
             item.UpdatedAt = now;
             return (null, new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, null));
         }
 
-        var created = new PpeDefinition { Id = Guid.NewGuid(), Code = code, Name = edit.Name.Trim(), Description = edit.Detail?.Trim(), Enabled = edit.Enabled, DisplayOrder = edit.DisplayOrder, CreatedAt = now };
-        database.PpeDefinitions.Add(created);
-        return (null, new CatalogItemView(created.Id, created.Code, created.Name, created.Description, created.Enabled, created.DisplayOrder, null));
+        if (await database.WorkPlatformDefinitions.AnyAsync(row => row.Code == code, cancellationToken)) return ("code-invalid", null);
+        var platform = new WorkPlatformDefinition { Id = Guid.NewGuid(), Code = code, Name = edit.Name.Trim(), Description = edit.Detail?.Trim(), Enabled = edit.Enabled, DisplayOrder = edit.DisplayOrder, IsPlaceholder = false, CreatedAt = now };
+        database.WorkPlatformDefinitions.Add(platform);
+        return (null, new CatalogItemView(platform.Id, platform.Code, platform.Name, platform.Description, platform.Enabled, platform.DisplayOrder, null));
     }
+
+    private static PpeClassification ParsePpeClassification(string? value) =>
+        value?.Trim().ToUpperInvariant() == nameof(PpeClassification.PLANT_STANDARD)
+            ? PpeClassification.PLANT_STANDARD
+            : PpeClassification.ADDITIONAL;
 
     private async Task<(string? Error, CatalogItemView? Item)> SaveTemplateAsync(CatalogEdit edit, DateTimeOffset now, CancellationToken cancellationToken)
     {
@@ -412,6 +478,8 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
         "hazards" => $"HAZARD_{verb}",
         "controls" => $"CONTROL_{verb}",
         "ppe" => $"PPE_{verb}",
+        "fire-extinguishers" => $"FIRE_EXTINGUISHER_{verb}",
+        "work-platforms" => $"WORK_PLATFORM_{verb}",
         _ => verb,
     };
 

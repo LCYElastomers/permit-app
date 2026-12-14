@@ -69,9 +69,7 @@ const TYPES: Record<PermitKind, PermitTypeDef> = {
     fields: [
       field("taskType", "Task type"),
       field("equipmentSystem", "Equipment / system"),
-      field("serviceProcess", "Service / process"),
-      field("materialInService", "Material in service"),
-      field("coordination", "Operational coordination", true),
+      field("materialInService", "Previous Material in Service"),
       field("heightControls", "Working-at-height controls", true),
       field("ppe", "PPE"),
     ],

@@ -48,6 +48,7 @@ public sealed class PermitDbContext(DbContextOptions<PermitDbContext> options) :
     public DbSet<MaterialDefinition> MaterialDefinitions => Set<MaterialDefinition>();
     public DbSet<DepartmentDefinition> DepartmentDefinitions => Set<DepartmentDefinition>();
     public DbSet<FireExtinguisherDefinition> FireExtinguisherDefinitions => Set<FireExtinguisherDefinition>();
+    public DbSet<WorkPlatformDefinition> WorkPlatformDefinitions => Set<WorkPlatformDefinition>();
     public DbSet<PermitTemplate> PermitTemplates => Set<PermitTemplate>();
     public DbSet<PermitTemplateItem> PermitTemplateItems => Set<PermitTemplateItem>();
     public DbSet<PermitFieldDefinition> PermitFieldDefinitions => Set<PermitFieldDefinition>();

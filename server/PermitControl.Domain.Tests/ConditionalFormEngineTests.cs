@@ -21,7 +21,7 @@ public sealed class ConditionalFormEngineTests
         var result = Evaluate(
             hazards: ["fire/hot work"],
             controls: ["JSA"],
-            ppe: ["hard hat"],
+            ppe: PlantSafetyCatalogs.PlantStandardPpe.Select(item => item.Code).ToArray(),
             classifications: [PermitType.HOT_WORK],
             answers: new Dictionary<string, string> { ["VESSEL_CLEANED"] = "true" });
 
@@ -36,7 +36,7 @@ public sealed class ConditionalFormEngineTests
         var result = Evaluate(
             hazards: ["fire/hot work"],
             controls: ["JSA"],
-            ppe: ["hard hat"],
+            ppe: PlantSafetyCatalogs.PlantStandardPpe.Select(item => item.Code).ToArray(),
             classifications: [PermitType.HOT_WORK],
             answers: new Dictionary<string, string> { ["VESSEL_CLEANED"] = "false" });
 
@@ -48,42 +48,60 @@ public sealed class ConditionalFormEngineTests
     public void Working_at_heights_activates_from_fall_hazard()
     {
         var result = Evaluate(
-            hazards: ["fall"],
+            hazards: ["FALL"],
             controls: ["JSA"],
-            ppe: ["hard hat"],
+            ppe: PlantSafetyCatalogs.PlantStandardPpe.Select(item => item.Code).ToArray(),
             classifications: [PermitType.GENERAL_WORK],
             answers: new Dictionary<string, string>());
 
         Assert.Contains(PermitModuleKind.WORKING_AT_HEIGHT, result.RequiredModules);
         Assert.Contains("WAH_PLATFORM", result.VisibleFields);
-        Assert.Contains("WAH_FALL_PROTECTION", result.RequiredFields);
+        Assert.Contains("WAH_PLATFORM", result.RequiredFields);
     }
 
     [Fact]
-    public void Placeholder_ppe_cannot_satisfy_approved_readiness()
+    public void Materials_are_free_text_and_not_required()
     {
         var result = Evaluate(
-            hazards: ["fall"],
+            hazards: ["FALL"],
             controls: ["JSA"],
-            ppe: ["RESPIRATORY"],
+            ppe: PlantSafetyCatalogs.PlantStandardPpe.Select(item => item.Code).ToArray(),
             classifications: [PermitType.GENERAL_WORK],
-            answers: new Dictionary<string, string>());
+            answers: new Dictionary<string, string> { ["MATERIALS"] = "Solvent A\nGasket compound" });
 
-        Assert.Contains("PPE", result.ReadinessBlockers);
+        Assert.Contains("MATERIALS", result.VisibleFields);
+        Assert.DoesNotContain("MATERIAL_OTHER", result.VisibleFields);
+        Assert.DoesNotContain("Field:MATERIAL_OTHER", result.ReadinessBlockers);
+        Assert.DoesNotContain("Field:MATERIALS", result.ReadinessBlockers);
+        Assert.Equal("MULTILINE_TEXT", PublishedFormPacks.Default.Fields.Single(item => item.Code == "MATERIALS").FieldType);
+        Assert.Empty(PublishedFormPacks.DefaultMaterials);
     }
 
     [Fact]
-    public void Materials_other_requires_description()
+    public void Legacy_rules_targeting_removed_fields_do_not_block_readiness()
     {
-        var result = Evaluate(
-            hazards: ["fall"],
-            controls: ["JSA"],
-            ppe: ["hard hat"],
-            classifications: [PermitType.GENERAL_WORK],
-            answers: new Dictionary<string, string> { ["MATERIALS"] = "OTHER" });
+        var pack = PublishedFormPacks.Default with
+        {
+            Rules =
+            [
+                ..PublishedFormPacks.Default.Rules,
+                new PublishedRule("ANSWER", "MATERIALS=OTHER", "REQUIRE_FIELD", "MATERIAL_OTHER", true),
+            ],
+        };
+        var result = ConditionalFormEngine.Evaluate(
+            new PermitRequirementInput(
+                Activities: [],
+                Hazards: ["CHEMICAL_EXPOSURE"],
+                Controls: ["JSA"],
+                SelectedPpe: PlantSafetyCatalogs.PlantStandardPpe.Select(item => item.Code).ToArray(),
+                Answers: new Dictionary<string, string> { ["MATERIALS"] = "OTHER" },
+                SelectedClassifications: [PermitType.GENERAL_WORK],
+                FormConfigurationVersion: 3,
+                ClassificationCatalogVersion: 1),
+            pack);
 
-        Assert.Contains("MATERIAL_OTHER", result.VisibleFields);
-        Assert.Contains("Field:MATERIAL_OTHER", result.ReadinessBlockers);
+        Assert.DoesNotContain("MATERIAL_OTHER", result.VisibleFields);
+        Assert.DoesNotContain("Field:MATERIAL_OTHER", result.ReadinessBlockers);
     }
 
     [Fact]
@@ -92,7 +110,7 @@ public sealed class ConditionalFormEngineTests
         var result = Evaluate(
             hazards: ["fire/hot work", "engulfment"],
             controls: ["JSA", "monitoring"],
-            ppe: ["hard hat"],
+            ppe: PlantSafetyCatalogs.PlantStandardPpe.Select(item => item.Code).ToArray(),
             classifications: [PermitType.HOT_WORK, PermitType.CONFINED_SPACE],
             answers: new Dictionary<string, string>());
 
@@ -104,20 +122,19 @@ public sealed class ConditionalFormEngineTests
     }
 
     [Fact]
-    public void Placeholder_platform_choice_does_not_satisfy_wah()
+    public void Approved_platform_choice_satisfies_wah_platform_requirement()
     {
         var result = Evaluate(
-            hazards: ["fall"],
+            hazards: ["FALL"],
             controls: ["JSA"],
-            ppe: ["hard hat"],
+            ppe: PlantSafetyCatalogs.PlantStandardPpe.Select(item => item.Code).ToArray(),
             classifications: [PermitType.GENERAL_WORK],
             answers: new Dictionary<string, string>
             {
-                ["WAH_PLATFORM"] = "OPTION_A",
-                ["WAH_FALL_PROTECTION"] = "Harness",
+                ["WAH_PLATFORM"] = "JLG",
             });
 
-        Assert.Contains("Field:WAH_PLATFORM", result.ReadinessBlockers);
+        Assert.DoesNotContain("Field:WAH_PLATFORM", result.ReadinessBlockers);
     }
 
     [Fact]

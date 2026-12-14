@@ -37,6 +37,8 @@ public sealed class GeneralWorkBody
     public string? EquipmentSystem { get; init; }
     public string? ServiceProcess { get; init; }
     public string? MaterialInService { get; init; }
+    /// <summary>Free-text materials used for the work (Permit Details).</summary>
+    public string? MaterialsBeingUsed { get; init; }
     public string? Coordination { get; init; }
     public string? HeightControls { get; init; }
     public IReadOnlyDictionary<string, string>? Exclusions { get; init; }
@@ -326,7 +328,7 @@ public static class GeneralWorkAcceptance
             modules.Add(Module(permit.Id, PermitModuleKind.LOTO_ISOLATION, required: true));
         }
 
-        if (Labels(body.Hazards).Any(label => string.Equals(label, "fall", StringComparison.OrdinalIgnoreCase))
+        if (Labels(body.Hazards).Any(PlantSafetyCatalogs.IsWorkingAtHeightsHazard)
             && modules.All(item => item.Kind != PermitModuleKind.WORKING_AT_HEIGHT))
         {
             modules.Add(Module(permit.Id, PermitModuleKind.WORKING_AT_HEIGHT, required: true));
@@ -396,6 +398,7 @@ public static class GeneralWorkAcceptance
         Add(PermitModuleKind.CORE, "equipmentSystem", body.EquipmentSystem);
         Add(PermitModuleKind.CORE, "serviceProcess", body.ServiceProcess);
         Add(PermitModuleKind.CORE, "materialInService", body.MaterialInService);
+        Add(PermitModuleKind.CORE, "MATERIALS", body.MaterialsBeingUsed);
         Add(PermitModuleKind.CORE, "coordination", body.Coordination);
         Add(PermitModuleKind.WORKING_AT_HEIGHT, "heightControls", body.HeightControls);
         foreach (var item in body.ModuleFacts ?? [])
@@ -502,7 +505,7 @@ public static class GeneralWorkAcceptance
         }
 
         var hazards = Labels(body.Hazards).ToArray();
-        if (hazards.Any(label => string.Equals(label, "fall", StringComparison.OrdinalIgnoreCase))
+        if (hazards.Any(PlantSafetyCatalogs.IsWorkingAtHeightsHazard)
             && modules.All(item => item.Kind != PermitModuleKind.WORKING_AT_HEIGHT))
         {
             modules.Add(Module(permit.Id, PermitModuleKind.WORKING_AT_HEIGHT, required: true));
@@ -564,6 +567,10 @@ public static class GeneralWorkAcceptance
         Add(facts, "equipmentSystem", body.EquipmentSystem);
         Add(facts, "serviceProcess", body.ServiceProcess);
         Add(facts, "materialInService", body.MaterialInService);
+        Add(facts, "materialsBeingUsed", body.MaterialsBeingUsed
+            ?? body.ModuleFacts?.FirstOrDefault(item =>
+                item.Name.Equals("MATERIALS", StringComparison.OrdinalIgnoreCase)
+                || item.Name.Equals("materialsBeingUsed", StringComparison.OrdinalIgnoreCase))?.Value);
         Add(facts, "coordination", body.Coordination);
         Add(facts, "heightControls", body.HeightControls);
         if (exclusions is { Count: > 0 }) facts["exclusions"] = exclusions;

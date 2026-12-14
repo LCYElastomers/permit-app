@@ -1,4 +1,5 @@
 import { permitType } from "./permitTypes";
+import { APPROVED_HAZARDS, plantStandardPpeCodesCsv } from "./services/plantSafetyCatalogs";
 import type { ListScreen, Permit, PermitDraft, PermitKind, PermitStatus } from "./types";
 
 export const STEPS = [
@@ -10,20 +11,8 @@ export const STEPS = [
   { num: "06", label: "AUTHORIZATION" },
 ] as const;
 
-export const HAZARDS = [
-  "atmospheric",
-  "stored energy",
-  "chemical exposure",
-  "fire/hot work",
-  "fall",
-  "engulfment",
-  "excavation/cave-in",
-  "underground utilities",
-  "traffic",
-  "water",
-  "electrical",
-  "other",
-] as const;
+/** Approved hazard codes (docs/hazards.xlsx + Working at Heights). Fallback when catalog cache empty. */
+export const HAZARDS = APPROVED_HAZARDS.map((item) => item.code);
 
 export const CONTROLS = [
   "JSA",
@@ -35,6 +24,8 @@ export const CONTROLS = [
   "fire watch",
   "rescue",
   "PPE",
+  "FIRE_EXTINGUISHER",
+  "FALL_PROTECTION_HARNESS",
   "other controls",
 ] as const;
 
@@ -230,7 +221,9 @@ export function emptyDraft(kind: PermitKind = "general"): PermitDraft {
     plannedEnd: "",
     hazards: [],
     controls: [],
-    fields: {},
+    fields: {
+      plantStandardPpe: plantStandardPpeCodesCsv(),
+    },
     names: {},
     signatures: {},
     retainedModuleState: {},

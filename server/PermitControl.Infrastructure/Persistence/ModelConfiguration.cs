@@ -229,6 +229,11 @@ internal static class ModelConfiguration
             Coded(entity, "fire_extinguisher_definitions");
             entity.Property(item => item.IsPlaceholder).HasDefaultValue(false);
         });
+        model.Entity<WorkPlatformDefinition>(entity =>
+        {
+            Coded(entity, "work_platform_definitions");
+            entity.Property(item => item.IsPlaceholder).HasDefaultValue(false);
+        });
         model.Entity<PermitTemplate>(entity =>
         {
             entity.ToTable("permit_templates");
@@ -458,6 +463,7 @@ internal static class ModelConfiguration
             entity.Property(item => item.JobTitleSnapshot).HasMaxLength(120);
             entity.Property(item => item.ActingRole).HasMaxLength(40);
             entity.Property(item => item.WindowsUsernameSnapshot).HasMaxLength(80);
+            entity.Property(item => item.ConfirmationMethod).HasMaxLength(40);
             Timestamp(entity.Property(item => item.OccurredAt));
             Timestamp(entity.Property(item => item.RecordedAt));
             entity.HasIndex(item => new { item.PermitId, item.OccurredAt });
@@ -487,6 +493,7 @@ internal static class ModelConfiguration
             entity.Property(item => item.JobTitleSnapshot).HasMaxLength(120);
             entity.Property(item => item.ActingRole).HasMaxLength(40);
             entity.Property(item => item.WindowsUsernameSnapshot).HasMaxLength(80);
+            entity.Property(item => item.ConfirmationMethod).HasMaxLength(40);
             Timestamp(entity.Property(item => item.DecidedAt));
             entity.HasOne(item => item.Permit).WithMany().HasForeignKey(item => item.PermitId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<User>().WithMany().HasForeignKey(item => item.UserId).OnDelete(DeleteBehavior.Restrict);

@@ -45,7 +45,7 @@ describe("permit detail next action", () => {
   it("offers Authorize Permit to an eligible authorizer when preparation and sign-off are complete", () => {
     const prompt = lifecyclePrompt({ ...ready, status: "PENDING_REVIEW", equipmentOwnerReady: true, receiverAccepted: true });
     expect(prompt.action).toBe("issue");
-    expect(prompt.actionLabel).toBe("AUTHORIZE PERMIT");
+    expect(prompt.actionLabel).toBe("AUTHORIZE & ISSUE PERMIT");
     expect(prompt.nextTitle).toBe("READY TO AUTHORIZE");
     expect(prompt.withdraw).toBe(false);
   });
@@ -55,7 +55,7 @@ describe("permit detail next action", () => {
     expect(canPerform(user, "PERMIT_AUTHORIZER")).toBe(true);
     const prompt = lifecyclePrompt({ ...ready, status: "PENDING_REVIEW", canAuthorize: canPerform(user, "PERMIT_AUTHORIZER"), equipmentOwnerReady: true, receiverAccepted: true });
     expect(prompt.action).toBe("issue");
-    expect(prompt.actionLabel).toBe("AUTHORIZE PERMIT");
+    expect(prompt.actionLabel).toBe("AUTHORIZE & ISSUE PERMIT");
   });
 
   it("does not offer authorization again for the current authorized revision", () => {
@@ -177,7 +177,7 @@ describe("permit detail presentation structure", () => {
     expect(detail).toContain("<AuthorizationPanel");
     expect(detail).toContain("<PermitDocumentActions");
     expect(detail).toContain("<AuthorizationHistory");
-    expect(source("../src/services/lifecyclePrompt.ts")).toContain('actionLabel = "AUTHORIZE PERMIT"');
+    expect(source("../src/services/lifecyclePrompt.ts")).toContain('actionLabel = "AUTHORIZE & ISSUE PERMIT"');
     expect(panel).toContain("{shown.actionLabel}");
     expect(panel).toContain("WITHDRAW AUTHORIZATION");
     expect(panel).toContain("Plant Link must be READY before authorization can be withdrawn.");

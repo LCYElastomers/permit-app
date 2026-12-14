@@ -138,7 +138,7 @@ public sealed class DirectoryWorld
             Controls.Count(item => item.PermitId == permitId),
             Ppe.Count(item => item.PermitId == permitId),
             atmosphereReady,
-            pin,
+            PlantWorkflow.PinConfirmation(pin),
             revision,
             now,
             hasher,
@@ -148,23 +148,26 @@ public sealed class DirectoryWorld
     public string? AssignEquipmentOwner(Guid permitId, Guid assigneeId, Guid actorId, DateTimeOffset now) =>
         Apply(PlantWorkflow.AssignEquipmentOwner(Permit(permitId), User(assigneeId), User(actorId), RolesOf(actorId), now));
 
+    public string? AssignPermitReceiver(Guid permitId, Guid assigneeId, Guid actorId, DateTimeOffset now) =>
+        Apply(PlantWorkflow.AssignPermitReceiver(Permit(permitId), User(assigneeId), User(actorId), RolesOf(actorId), now));
+
     public string? AcknowledgeEquipment(Guid permitId, Guid actorId, string pin, int revision, DateTimeOffset now, Guid? deviceId = null) =>
-        Apply(PlantWorkflow.AcknowledgeEquipment(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), Participants.Where(item => item.PermitId == permitId).ToList(), pin, revision, now, hasher, deviceId));
+        Apply(PlantWorkflow.AcknowledgeEquipment(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), Participants.Where(item => item.PermitId == permitId).ToList(), PlantWorkflow.PinConfirmation(pin), revision, now, hasher, deviceId));
 
     public string? Reauthorize(Guid permitId, Guid actorId, string pin, int revision, DateTimeOffset now, Guid? deviceId = null) =>
-        Apply(PlantWorkflow.Reauthorize(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), pin, revision, now, hasher, deviceId));
+        Apply(PlantWorkflow.Reauthorize(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), PlantWorkflow.PinConfirmation(pin), revision, now, hasher, deviceId));
 
     public string? Suspend(Guid permitId, Guid actorId, string reason, string pin, int revision, DateTimeOffset now, Guid? deviceId = null) =>
-        Apply(PlantWorkflow.Suspend(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), reason, pin, revision, now, hasher, deviceId));
+        Apply(PlantWorkflow.Suspend(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), reason, PlantWorkflow.PinConfirmation(pin), revision, now, hasher, deviceId));
 
     public string? SignCloseout(Guid permitId, Guid actorId, string role, string pin, int revision, DateTimeOffset now, Guid? deviceId = null) =>
-        Apply(PlantWorkflow.SignCloseout(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), Participants.Where(item => item.PermitId == permitId).ToList(), role, pin, revision, now, hasher, deviceId));
+        Apply(PlantWorkflow.SignCloseout(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), Participants.Where(item => item.PermitId == permitId).ToList(), role, PlantWorkflow.PinConfirmation(pin), revision, now, hasher, deviceId));
 
     public string? Close(Guid permitId, Guid actorId, IReadOnlyDictionary<string, (bool Completed, bool NotApplicable)> checklist, string? notes, string pin, int revision, DateTimeOffset now, Guid? deviceId = null) =>
-        Apply(PlantWorkflow.Close(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), Approvals.Where(item => item.PermitId == permitId).ToList(), checklist, notes, pin, revision, now, hasher, deviceId));
+        Apply(PlantWorkflow.Close(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), Approvals.Where(item => item.PermitId == permitId).ToList(), checklist, notes, PlantWorkflow.PinConfirmation(pin), revision, now, hasher, deviceId));
 
     public string? MarkReviewed(Guid permitId, Guid actorId, string pin, int revision, DateTimeOffset now, Guid? deviceId = null) =>
-        Apply(PlantWorkflow.MarkReviewed(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), pin, revision, now, hasher, deviceId));
+        Apply(PlantWorkflow.MarkReviewed(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), PlantWorkflow.PinConfirmation(pin), revision, now, hasher, deviceId));
 
     public Permit? CopyForNewWork(Guid permitId, string permitNumber, Guid actorId, DateTimeOffset now)
     {
@@ -196,7 +199,18 @@ public sealed class DirectoryWorld
         Apply(LifecycleCommands.ReturnForCorrection(Permit(permitId), User(actorId), RolesOf(actorId), revision, now, deviceId));
 
     public string? Accept(Guid permitId, Guid actorId, string pin, int revision, DateTimeOffset now, Guid? deviceId = null) =>
-        Apply(LifecycleCommands.Accept(Permit(permitId), User(actorId), Credential(actorId), RolesOf(actorId), pin, revision, now, hasher, deviceId));
+        Apply(PlantWorkflow.AcceptReceiver(
+            Permit(permitId),
+            User(actorId),
+            Credential(actorId),
+            RolesOf(actorId),
+            Participants.Where(item => item.PermitId == permitId).ToList(),
+            Approvals.Where(item => item.PermitId == permitId).ToList(),
+            PlantWorkflow.PinConfirmation(pin),
+            revision,
+            now,
+            hasher,
+            deviceId));
 
     public string? Activate(Guid permitId, Guid actorId, string pin, int revision, DateTimeOffset now, string? actingRole = null, Guid? deviceId = null)
     {

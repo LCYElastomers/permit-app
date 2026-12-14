@@ -24,21 +24,25 @@ public interface IPlantDirectory
     Task<PermitLifecycleView?> GetPermitAsync(Guid permitId, CancellationToken cancellationToken);
     Task<string?> SubmitAsync(string? token, Guid permitId, Guid? deviceId, CancellationToken cancellationToken);
     Task<string?> AuthorizeAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
-    Task<string?> AcceptAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
+    Task<string?> AcceptAsync(string? token, Guid permitId, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken);
     Task<string?> ActivateAsync(string? token, Guid permitId, string pin, int revision, string? actingRole, Guid? deviceId, CancellationToken cancellationToken);
     Task<string?> ReturnForCorrectionAsync(string? token, Guid permitId, int revision, Guid? deviceId, CancellationToken cancellationToken);
     Task<string?> WithdrawAuthorizationAsync(string? token, Guid permitId, string pin, int revision, string? reason, string? comments, Guid? deviceId, CancellationToken cancellationToken);
     Task<string?> CorrectReadinessAsync(string? token, Guid permitId, string code, string? value, Guid? assigneeId, bool acknowledgeAuthorization, Guid? deviceId, IReadOnlyList<ReadinessFieldEdit>? fields, CancellationToken cancellationToken);
-    Task<string?> IssueAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
+    Task<string?> IssueAsync(string? token, Guid permitId, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken);
     Task<string?> AssignEquipmentOwnerAsync(string? token, Guid permitId, Guid assigneeId, CancellationToken cancellationToken);
-    Task<string?> AcknowledgeEquipmentAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
-    Task<string?> SuspendPermitAsync(string? token, Guid permitId, string reason, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
-    Task<string?> SignCloseoutAsync(string? token, Guid permitId, string role, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
-    Task<string?> ClosePermitAsync(string? token, Guid permitId, IReadOnlyList<CloseoutAnswer> checklist, string? notes, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
-    Task<string?> MarkReviewedAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
-    Task<string?> ReauthorizeAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
+    Task<string?> AssignPermitReceiverAsync(string? token, Guid permitId, Guid assigneeId, CancellationToken cancellationToken);
+    Task<string?> AssignSupervisorOnDutyAsync(string? token, Guid permitId, Guid assigneeId, CancellationToken cancellationToken);
+    Task<string?> AcknowledgeEquipmentAsync(string? token, Guid permitId, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken);
+    Task<string?> AcknowledgeSpecialtyAsync(string? token, Guid permitId, string qualification, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken);
+    Task<string?> SuspendPermitAsync(string? token, Guid permitId, string reason, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken);
+    Task<string?> SignCloseoutAsync(string? token, Guid permitId, string role, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken);
+    Task<string?> ClosePermitAsync(string? token, Guid permitId, IReadOnlyList<CloseoutAnswer> checklist, string? notes, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken);
+    Task<string?> MarkReviewedAsync(string? token, Guid permitId, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken);
+    Task<string?> ReauthorizeAsync(string? token, Guid permitId, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken);
     Task<(string? Error, Guid? PermitId)> CopyForNewWorkAsync(string? token, Guid permitId, CancellationToken cancellationToken);
     Task<IReadOnlyList<EligibleAssignee>> EligibleAssigneesAsync(string? token, string qualification, CancellationToken cancellationToken);
+    Task<bool> LifecycleRequiresPinAsync(CancellationToken cancellationToken);
 }
 
 public sealed record IdentityBootstrap(string Kind, SessionStart? Session, IReadOnlyList<UserChoice> Choices);

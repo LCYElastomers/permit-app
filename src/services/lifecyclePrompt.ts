@@ -150,7 +150,7 @@ export function lifecyclePrompt(input: {
       nextTitle = "READY TO AUTHORIZE";
       nextDetail = "This Permit is ready for authorization. Authorize and issue it so work becomes authorized.";
       action = "issue";
-      actionLabel = "AUTHORIZE PERMIT";
+      actionLabel = "AUTHORIZE & ISSUE PERMIT";
       actingRole = "PERMIT_AUTHORIZER";
     }
   } else if (input.status === "AUTHORIZED" && preparationBlocked) {

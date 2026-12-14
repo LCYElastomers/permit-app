@@ -1,6 +1,13 @@
 import type { PermitDraft } from "../types";
 import { classificationsFromActivities, unionModulesForDraft } from "./workActivities";
 import { compatibilityPermitType } from "./permitClassification";
+import {
+  ADDITIONAL_PPE,
+  FIRE_EXTINGUISHER_TYPES,
+  isWorkingAtHeightsHazard,
+  PLANT_STANDARD_PPE,
+  WORK_PLATFORMS,
+} from "./plantSafetyCatalogs";
 
 export type FieldType =
   | "TEXT"
@@ -87,12 +94,17 @@ export function encodeYesNo(value: boolean | null): string {
   return "";
 }
 
-const WAH_CHOICES: PublishedFieldChoice[] = [
-  { code: "OPTION_A", label: "Option A (DEVELOPMENT PLACEHOLDER)", displayOrder: 10, enabled: true, isPlaceholder: true },
-  { code: "OPTION_B", label: "Option B (DEVELOPMENT PLACEHOLDER)", displayOrder: 20, enabled: true, isPlaceholder: true },
-  { code: "OPTION_C", label: "Option C (DEVELOPMENT PLACEHOLDER)", displayOrder: 30, enabled: true, isPlaceholder: true },
-  { code: "OPTION_D", label: "Option D (DEVELOPMENT PLACEHOLDER)", displayOrder: 40, enabled: true, isPlaceholder: true },
-  { code: "OTHER", label: "Other", displayOrder: 90, enabled: true, isPlaceholder: false },
+const WAH_CHOICES: PublishedFieldChoice[] = WORK_PLATFORMS.map((item) => ({
+  code: item.code,
+  label: item.name,
+  displayOrder: item.displayOrder,
+  enabled: true,
+  isPlaceholder: false,
+}));
+
+const RESPIRATORY_CHOICES: PublishedFieldChoice[] = [
+  { code: "APR", label: "APR", displayOrder: 10, enabled: true, isPlaceholder: false },
+  { code: "ASR", label: "ASR", displayOrder: 20, enabled: true, isPlaceholder: false },
 ];
 
 function field(
@@ -115,14 +127,16 @@ function rule(conditionCode: string, conditionValue: string, action: string, act
 
 /** Built-in pack mirrors server PublishedFormPacks.Default for offline operation. */
 export const DEFAULT_FORM_PACK: PublishedFormPack = {
-  configurationVersion: 1,
+  configurationVersion: 3,
   fields: [
     field("EQUIPMENT_IN_SERVICE", "Is equipment in service?", "YES_NO", null, "GENERAL_WORK", false, 10),
     field("WAH_PLATFORM", "Work platform", "SINGLE_SELECT", "WORKING_AT_HEIGHT", "ANY", true, 100, false, WAH_CHOICES),
     field("WAH_PLATFORM_OTHER", "Specify work platform", "TEXT", "WORKING_AT_HEIGHT", "ANY", true, 105),
-    field("WAH_FALL_PROTECTION", "Fall protection method", "TEXT", "WORKING_AT_HEIGHT", "ANY", true, 110),
+    field("WAH_FALL_PROTECTION_HARNESS", "Fall Protection Harness", "CHECKBOX", "WORKING_AT_HEIGHT", "ANY", false, 108),
+    field("WAH_FALL_PROTECTION", "Fall protection method", "TEXT", "WORKING_AT_HEIGHT", "ANY", false, 110),
     field("WAH_ADDITIONAL_PPE", "Additional PPE for working at heights", "MULTI_SELECT", "WORKING_AT_HEIGHT", "ANY", false, 120),
     field("WAH_CONTROLS", "Applicable controls for working at heights", "MULTI_SELECT", "WORKING_AT_HEIGHT", "ANY", false, 130),
+    field("RESPIRATORY_TYPE", "Respiratory protection type", "SINGLE_SELECT", null, "ANY", true, 60, false, RESPIRATORY_CHOICES),
     field("VESSEL_VENTED", "Has the vessel been vented or drained?", "YES_NO", "HOT_WORK", "HOT_WORK", false, 200),
     field("VESSEL_BLINDED", "Has the vessel been blinded?", "YES_NO", "HOT_WORK", "HOT_WORK", false, 210),
     field("BLIND_LIST_VERIFIED", "Has the blind list been verified?", "YES_NO", "HOT_WORK", "HOT_WORK", false, 220),
@@ -133,9 +147,8 @@ export const DEFAULT_FORM_PACK: PublishedFormPack = {
     field("CS_BLIND_LIST_VERIFIED", "Has the blind list been verified?", "YES_NO", "CONFINED_SPACE", "CONFINED_SPACE", false, 320),
     field("CS_VESSEL_CLEANED", "Has the vessel been cleaned or steamed?", "YES_NO", "CONFINED_SPACE", "CONFINED_SPACE", false, 330),
     field("CS_CLEANING_MATERIAL", "Cleaning material used", "TEXT", "CONFINED_SPACE", "CONFINED_SPACE", true, 340),
-    field("FIRE_EXTINGUISHER_TYPE", "Fire extinguisher type", "CATALOG_PICKER", "HOT_WORK", "HOT_WORK", false, 250, true),
-    field("MATERIALS", "Materials", "MULTI_SELECT", null, "GENERAL_WORK", false, 50),
-    field("MATERIAL_OTHER", "Specify material", "TEXT", null, "GENERAL_WORK", true, 51),
+    field("FIRE_EXTINGUISHER_TYPE", "Fire extinguisher type", "CATALOG_PICKER", null, "ANY", false, 250),
+    field("MATERIALS", "Materials Being Used", "MULTILINE_TEXT", null, "GENERAL_WORK", false, 50),
     field("OB_VESSEL_VENTED", "Has the vessel been vented or drained?", "YES_NO", "OPENING_BLINDING", "OPENING_BLINDING", false, 400),
     field("OB_VESSEL_BLINDED", "Has the vessel been blinded?", "YES_NO", "OPENING_BLINDING", "OPENING_BLINDING", false, 410),
     field("OB_BLIND_LIST_VERIFIED", "Has the blind list been verified?", "YES_NO", "OPENING_BLINDING", "OPENING_BLINDING", false, 420),
@@ -143,48 +156,55 @@ export const DEFAULT_FORM_PACK: PublishedFormPack = {
     field("OB_CLEANING_MATERIAL", "Cleaning material used", "TEXT", "OPENING_BLINDING", "OPENING_BLINDING", true, 440),
   ],
   rules: [
+    rule("HAZARD", "FALL", "REQUIRE_MODULE", "WORKING_AT_HEIGHT"),
     rule("HAZARD", "fall", "REQUIRE_MODULE", "WORKING_AT_HEIGHT"),
+    rule("HAZARD", "FALL", "SHOW_FIELD", "WAH_PLATFORM"),
     rule("HAZARD", "fall", "SHOW_FIELD", "WAH_PLATFORM"),
+    rule("HAZARD", "FALL", "REQUIRE_FIELD", "WAH_PLATFORM"),
     rule("HAZARD", "fall", "REQUIRE_FIELD", "WAH_PLATFORM"),
+    rule("HAZARD", "FALL", "SHOW_FIELD", "WAH_FALL_PROTECTION_HARNESS"),
+    rule("HAZARD", "fall", "SHOW_FIELD", "WAH_FALL_PROTECTION_HARNESS"),
+    rule("HAZARD", "FALL", "SHOW_FIELD", "WAH_FALL_PROTECTION"),
     rule("HAZARD", "fall", "SHOW_FIELD", "WAH_FALL_PROTECTION"),
-    rule("HAZARD", "fall", "REQUIRE_FIELD", "WAH_FALL_PROTECTION"),
+    rule("HAZARD", "FALL", "SHOW_FIELD", "WAH_ADDITIONAL_PPE"),
     rule("HAZARD", "fall", "SHOW_FIELD", "WAH_ADDITIONAL_PPE"),
+    rule("HAZARD", "FALL", "SHOW_FIELD", "WAH_CONTROLS"),
     rule("HAZARD", "fall", "SHOW_FIELD", "WAH_CONTROLS"),
     rule("ANSWER", "WAH_PLATFORM=OTHER", "SHOW_FIELD", "WAH_PLATFORM_OTHER"),
     rule("ANSWER", "WAH_PLATFORM=OTHER", "REQUIRE_FIELD", "WAH_PLATFORM_OTHER"),
+    rule("PPE_SELECTED", "RESPIRATORY", "SHOW_FIELD", "RESPIRATORY_TYPE"),
+    rule("PPE_SELECTED", "RESPIRATORY", "REQUIRE_FIELD", "RESPIRATORY_TYPE"),
+    rule("CONTROL", "FIRE_EXTINGUISHER", "SHOW_FIELD", "FIRE_EXTINGUISHER_TYPE"),
+    rule("CLASSIFICATION", "HOT_WORK", "SHOW_FIELD", "FIRE_EXTINGUISHER_TYPE"),
     rule("ANSWER", "VESSEL_CLEANED=true", "SHOW_FIELD", "CLEANING_MATERIAL"),
     rule("ANSWER", "VESSEL_CLEANED=true", "REQUIRE_FIELD", "CLEANING_MATERIAL"),
     rule("ANSWER", "CS_VESSEL_CLEANED=true", "SHOW_FIELD", "CS_CLEANING_MATERIAL"),
     rule("ANSWER", "CS_VESSEL_CLEANED=true", "REQUIRE_FIELD", "CS_CLEANING_MATERIAL"),
     rule("ANSWER", "OB_VESSEL_CLEANED=true", "SHOW_FIELD", "OB_CLEANING_MATERIAL"),
     rule("ANSWER", "OB_VESSEL_CLEANED=true", "REQUIRE_FIELD", "OB_CLEANING_MATERIAL"),
-    rule("ANSWER", "MATERIALS=OTHER", "SHOW_FIELD", "MATERIAL_OTHER"),
-    rule("ANSWER", "MATERIALS=OTHER", "REQUIRE_FIELD", "MATERIAL_OTHER"),
-    rule("CLASSIFICATION", "HOT_WORK", "SHOW_FIELD", "FIRE_EXTINGUISHER_TYPE"),
   ],
 };
 
-export const DEFAULT_ADDITIONAL_PPE: CatalogItem[] = [
-  { code: "RESPIRATORY", name: "Respiratory Protection", classification: "ADDITIONAL", isPlaceholder: true, enabled: true, displayOrder: 10 },
-  { code: "GOGGLES", name: "Goggles", classification: "ADDITIONAL", isPlaceholder: true, enabled: true, displayOrder: 20 },
-  { code: "FACE_SHIELD", name: "Face Shield", classification: "ADDITIONAL", isPlaceholder: true, enabled: true, displayOrder: 30 },
-  { code: "CHEMICAL_SUIT", name: "Chemical Suit", classification: "ADDITIONAL", isPlaceholder: true, enabled: true, displayOrder: 40 },
-  { code: "CHEMICAL_GLOVES", name: "Chemical Gloves", classification: "ADDITIONAL", isPlaceholder: true, enabled: true, displayOrder: 50 },
-  { code: "CHEMICAL_BOOTS", name: "Chemical Boots", classification: "ADDITIONAL", isPlaceholder: true, enabled: true, displayOrder: 60 },
-  { code: "WELDING_HOOD", name: "Welding Hood", classification: "ADDITIONAL", isPlaceholder: true, enabled: true, displayOrder: 70 },
-  { code: "WELDING_GLOVES", name: "Welding Gloves", classification: "ADDITIONAL", isPlaceholder: true, enabled: true, displayOrder: 80 },
-  { code: "FALL_PROTECTION", name: "Fall Protection", classification: "ADDITIONAL", isPlaceholder: true, enabled: true, displayOrder: 90 },
-  { code: "ARC_RATED", name: "Arc-Rated PPE", classification: "ADDITIONAL", isPlaceholder: true, enabled: true, displayOrder: 100 },
-];
+export const DEFAULT_ADDITIONAL_PPE: CatalogItem[] = ADDITIONAL_PPE.map((item) => ({
+  code: item.code,
+  name: item.name,
+  classification: "ADDITIONAL",
+  isPlaceholder: false,
+  enabled: true,
+  displayOrder: item.displayOrder,
+}));
 
-/** Empty until Safety approves the LCY baseline. */
-export const DEFAULT_PLANT_STANDARD_PPE: CatalogItem[] = [];
+export const DEFAULT_PLANT_STANDARD_PPE: CatalogItem[] = PLANT_STANDARD_PPE.map((item) => ({
+  code: item.code,
+  name: item.name,
+  classification: "PLANT_STANDARD",
+  isPlaceholder: false,
+  enabled: true,
+  displayOrder: item.displayOrder,
+}));
 
-export const DEFAULT_MATERIALS: CatalogItem[] = [
-  { code: "MAT_PLACEHOLDER_A", name: "Material Option A (DEVELOPMENT PLACEHOLDER)", classification: "MATERIAL", isPlaceholder: true, enabled: true, displayOrder: 10 },
-  { code: "MAT_PLACEHOLDER_B", name: "Material Option B (DEVELOPMENT PLACEHOLDER)", classification: "MATERIAL", isPlaceholder: true, enabled: true, displayOrder: 20 },
-  { code: "OTHER", name: "Other", classification: "MATERIAL", isPlaceholder: false, enabled: true, displayOrder: 900 },
-];
+/** Materials are free-text on the Permit; no selectable catalog in Phase 3. */
+export const DEFAULT_MATERIALS: CatalogItem[] = [];
 
 export const DEFAULT_DEPARTMENTS: CatalogItem[] = [
   { code: "OPS", name: "Operations", classification: "DEPARTMENT", isPlaceholder: true, enabled: true, displayOrder: 10 },
@@ -193,17 +213,31 @@ export const DEFAULT_DEPARTMENTS: CatalogItem[] = [
   { code: "OTHER", name: "Other", classification: "DEPARTMENT", isPlaceholder: false, enabled: true, displayOrder: 900 },
 ];
 
-export const DEFAULT_FIRE_EXTINGUISHERS: CatalogItem[] = [
-  { code: "ABC", name: "ABC Dry Chemical (DEVELOPMENT PLACEHOLDER)", classification: "FIRE_EXTINGUISHER", isPlaceholder: true, enabled: true, displayOrder: 10 },
-  { code: "CO2", name: "CO2 (DEVELOPMENT PLACEHOLDER)", classification: "FIRE_EXTINGUISHER", isPlaceholder: true, enabled: true, displayOrder: 20 },
-  { code: "OTHER", name: "Other", classification: "FIRE_EXTINGUISHER", isPlaceholder: false, enabled: true, displayOrder: 900 },
-];
+export const DEFAULT_FIRE_EXTINGUISHERS: CatalogItem[] = FIRE_EXTINGUISHER_TYPES.map((item) => ({
+  code: item.code,
+  name: item.name,
+  classification: "FIRE_EXTINGUISHER",
+  isPlaceholder: false,
+  enabled: true,
+  displayOrder: item.displayOrder,
+}));
+
+export const DEFAULT_WORK_PLATFORMS: CatalogItem[] = WORK_PLATFORMS.map((item) => ({
+  code: item.code,
+  name: item.name,
+  classification: "WORK_PLATFORM",
+  isPlaceholder: false,
+  enabled: true,
+  displayOrder: item.displayOrder,
+}));
 
 let cachedPack: PublishedFormPack = DEFAULT_FORM_PACK;
 let cachedPpe: CatalogItem[] = [...DEFAULT_PLANT_STANDARD_PPE, ...DEFAULT_ADDITIONAL_PPE];
 let cachedMaterials: CatalogItem[] = DEFAULT_MATERIALS;
 let cachedDepartments: CatalogItem[] = DEFAULT_DEPARTMENTS;
 let cachedExtinguishers: CatalogItem[] = DEFAULT_FIRE_EXTINGUISHERS;
+let cachedHazards: CatalogItem[] = [];
+let cachedPlatforms: CatalogItem[] = DEFAULT_WORK_PLATFORMS;
 
 export function getFormPack(): PublishedFormPack {
   return cachedPack;
@@ -225,6 +259,14 @@ export function getFireExtinguisherCatalog(): CatalogItem[] {
   return cachedExtinguishers;
 }
 
+export function getHazardCatalog(): CatalogItem[] {
+  return cachedHazards;
+}
+
+export function getWorkPlatformCatalog(): CatalogItem[] {
+  return cachedPlatforms;
+}
+
 export function applyPublishedFormCache(payload: {
   configurationVersion: number;
   fields: PublishedFieldDefinition[];
@@ -233,6 +275,8 @@ export function applyPublishedFormCache(payload: {
     materials?: CatalogItem[];
     departments?: CatalogItem[];
     fireExtinguishers?: CatalogItem[];
+    workPlatforms?: CatalogItem[];
+    hazards?: CatalogItem[];
     ppe?: CatalogItem[];
   };
 }) {
@@ -247,6 +291,8 @@ export function applyPublishedFormCache(payload: {
   if (payload.catalogs?.materials?.length) cachedMaterials = payload.catalogs.materials;
   if (payload.catalogs?.departments?.length) cachedDepartments = payload.catalogs.departments;
   if (payload.catalogs?.fireExtinguishers?.length) cachedExtinguishers = payload.catalogs.fireExtinguishers;
+  if (payload.catalogs?.workPlatforms?.length) cachedPlatforms = payload.catalogs.workPlatforms;
+  if (payload.catalogs?.hazards?.length) cachedHazards = payload.catalogs.hazards;
 }
 
 function answerMatches(answers: Record<string, string>, expected: string): boolean {
@@ -268,7 +314,11 @@ function conditionMet(
   const expected = ruleRow.conditionValue.trim();
   switch (code) {
     case "HAZARD":
-      return input.hazards.some((item) => item.toLowerCase() === expected.toLowerCase());
+      return input.hazards.some(
+        (item) =>
+          item.toLowerCase() === expected.toLowerCase() ||
+          (isWorkingAtHeightsHazard(expected) && isWorkingAtHeightsHazard(item)),
+      );
     case "CONTROL":
       return input.controls.some((item) => item.toLowerCase() === expected.toLowerCase());
     case "ACTIVITY":
@@ -289,22 +339,22 @@ function conditionMet(
 }
 
 function isAnswerDependentOnly(fieldDef: PublishedFieldDefinition, pack: PublishedFormPack): boolean {
-  const answerShow = pack.rules.some(
+  const gated = pack.rules.some(
     (row) =>
       row.enabled &&
-      row.conditionCode.toUpperCase() === "ANSWER" &&
+      ["ANSWER", "PPE_SELECTED", "CONTROL", "CLASSIFICATION", "HAZARD"].includes(row.conditionCode.toUpperCase()) &&
       row.actionTarget.toLowerCase() === fieldDef.code.toLowerCase() &&
       ["SHOW_FIELD", "REQUIRE_FIELD"].includes(row.action.toUpperCase()),
   );
-  if (!answerShow) return false;
-  const otherShow = pack.rules.some(
+  if (!gated) return false;
+  const alwaysShow = pack.rules.some(
     (row) =>
       row.enabled &&
-      row.conditionCode.toUpperCase() !== "ANSWER" &&
+      !["ANSWER", "PPE_SELECTED", "CONTROL", "CLASSIFICATION", "HAZARD"].includes(row.conditionCode.toUpperCase()) &&
       row.actionTarget.toLowerCase() === fieldDef.code.toLowerCase() &&
       ["SHOW_FIELD", "REQUIRE_FIELD"].includes(row.action.toUpperCase()),
   );
-  return !otherShow;
+  return !alwaysShow;
 }
 
 function isPlaceholderPpe(code: string, catalog: CatalogItem[]): boolean {
@@ -401,6 +451,17 @@ export function evaluateRequirements(draft: PermitDraft, pack: PublishedFormPack
   for (const code of [...requiredFields]) {
     if (!visible.has(code)) requiredFields.delete(code);
   }
+  // Ignore rules that target fields removed from the active pack (legacy published rules).
+  for (const code of [...requiredFields]) {
+    if (!pack.fields.some((item) => item.enabled && item.code.toLowerCase() === code.toLowerCase())) {
+      requiredFields.delete(code);
+    }
+  }
+  for (const code of [...visible]) {
+    if (!pack.fields.some((item) => item.enabled && item.code.toLowerCase() === code.toLowerCase())) {
+      visible.delete(code);
+    }
+  }
 
   const ppeCatalog = getPpeCatalog();
   const blockers: string[] = [];
@@ -412,8 +473,14 @@ export function evaluateRequirements(draft: PermitDraft, pack: PublishedFormPack
   for (const ppe of [...mandatoryPpe].filter((code) => !isPlaceholderPpe(code, ppeCatalog))) {
     if (!selectedPpe.some((item) => item.toLowerCase() === ppe.toLowerCase())) blockers.push(`PPE:${ppe}`);
   }
+  const plantStandardCodes = ppeCatalog
+    .filter((item) => item.classification === "PLANT_STANDARD" && item.enabled && !item.isPlaceholder)
+    .map((item) => item.code);
+  const plantStandardApplied =
+    plantStandardCodes.length > 0 &&
+    plantStandardCodes.every((code) => selectedPpe.some((item) => item.toLowerCase() === code.toLowerCase()));
   const approvedCount = selectedPpe.filter((code) => !isPlaceholderPpe(code, ppeCatalog)).length;
-  if (approvedCount < 1) blockers.push("PPE");
+  if (!plantStandardApplied && approvedCount < 1) blockers.push("PPE");
 
   for (const fieldCode of requiredFields) {
     const fieldDef = pack.fields.find((item) => item.code.toLowerCase() === fieldCode.toLowerCase());

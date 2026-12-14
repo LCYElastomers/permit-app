@@ -47,6 +47,7 @@ public sealed class GeneralWorkFacts
     public string? EquipmentSystem { get; init; }
     public string? ServiceProcess { get; init; }
     public string? MaterialInService { get; init; }
+    public string? MaterialsBeingUsed { get; init; }
     public string? Coordination { get; init; }
     public string? HeightControls { get; init; }
     public IReadOnlyList<string> PpeText { get; init; } = [];
@@ -195,6 +196,7 @@ public static class GeneralWorkFactsReader
                 EquipmentSystem = Text(root, "equipmentSystem"),
                 ServiceProcess = Text(root, "serviceProcess"),
                 MaterialInService = Text(root, "materialInService"),
+                MaterialsBeingUsed = Text(root, "materialsBeingUsed") ?? Text(root, "MATERIALS"),
                 Coordination = Text(root, "coordination"),
                 HeightControls = Text(root, "heightControls"),
                 PpeText = Texts(root, "ppeText"),
@@ -276,7 +278,9 @@ public static class GeneralWorkDocuments
         ["taskType"] = "Task type",
         ["equipmentSystem"] = "Equipment / system",
         ["serviceProcess"] = "Service / process",
-        ["materialInService"] = "Material in service",
+        ["materialInService"] = "Previous Material in Service",
+        ["MATERIALS"] = "Materials Being Used",
+        ["materialsBeingUsed"] = "Materials Being Used",
         ["coordination"] = "Operational coordination",
         ["heightControls"] = "Working at height",
         ["previousService"] = "Material previously in service",
@@ -352,7 +356,7 @@ public static class GeneralWorkDocuments
     {
         _ = exportId;
         var permit = source.Permit;
-        var facts = GeneralWorkFactsReader.Read(source.CreationFactsJson);
+        var facts = EnrichFacts(GeneralWorkFactsReader.Read(source.CreationFactsJson), source.ModuleFacts);
         var treatment = PermitDocumentStatus.Describe(permit.Status);
         var revision = $"{permit.CurrentRevision:00}";
         var number = string.IsNullOrWhiteSpace(permit.PermitNumber) ? "Not assigned" : permit.PermitNumber.Trim();
@@ -500,12 +504,38 @@ public static class GeneralWorkDocuments
         return fields;
     }
 
+    private static GeneralWorkFacts EnrichFacts(GeneralWorkFacts facts, IReadOnlyList<PermitModuleFact> modules)
+    {
+        string? Fact(string name) =>
+            modules.FirstOrDefault(item => item.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Value;
+        return new GeneralWorkFacts
+        {
+            AreaName = facts.AreaName,
+            OtherAreaDescription = facts.OtherAreaDescription,
+            EquipmentTag = facts.EquipmentTag,
+            CompanyName = facts.CompanyName,
+            PlannedStartClock = facts.PlannedStartClock,
+            PlannedExpirationClock = facts.PlannedExpirationClock,
+            TaskType = facts.TaskType ?? Fact("taskType"),
+            EquipmentSystem = facts.EquipmentSystem ?? Fact("equipmentSystem"),
+            ServiceProcess = facts.ServiceProcess ?? Fact("serviceProcess"),
+            MaterialInService = facts.MaterialInService ?? Fact("materialInService"),
+            MaterialsBeingUsed = facts.MaterialsBeingUsed ?? Fact("MATERIALS") ?? Fact("materialsBeingUsed"),
+            Coordination = facts.Coordination ?? Fact("coordination"),
+            HeightControls = facts.HeightControls ?? Fact("heightControls"),
+            PpeText = facts.PpeText,
+            Exclusions = facts.Exclusions,
+        };
+    }
+
     private static IReadOnlyList<DocumentField> ScopeFacts(GeneralWorkFacts facts)
     {
         var fields = new List<DocumentField>();
         AddFact(fields, "Task type", facts.TaskType);
-        AddFact(fields, "Service / process", facts.ServiceProcess);
-        AddFact(fields, "Material in service", facts.MaterialInService);
+        AddFact(fields, "Previous Material in Service", facts.MaterialInService);
+        AddFact(fields, "Materials Being Used", facts.MaterialsBeingUsed);
+        // Service / process and Operational coordination are removed from active forms;
+        // historical non-empty module facts may still appear in CORE specialty sections.
         return fields;
     }
 
@@ -516,28 +546,70 @@ public static class GeneralWorkDocuments
 
     private static IReadOnlyList<DocumentPerson> People(AuthoritativeGeneralWork source)
     {
+        var authorizer = Approval(source.Approvals, "ISSUED") ?? Approval(source.Approvals, "AUTHORIZED");
         var people = new List<DocumentPerson>
         {
             PersonCard("REQUESTED BY", Approval(source.Approvals, "SUBMITTED"), Participant(source.Participants, "Requester"), "Submitted", source.Permit.CurrentRevision, "PENDING"),
-            PersonCard("AUTHORIZED BY", Approval(source.Approvals, "AUTHORIZED"), null, "Authorized", source.Permit.CurrentRevision, "PENDING"),
-            PersonCard("PERMIT RECEIVER / CRAFT", Approval(source.Approvals, "ACCEPTED"), Participant(source.Participants, "Craft / Permit Receiver"), "Accepted", source.Permit.CurrentRevision, "NOT ASSIGNED"),
+            PersonCard(
+                "EQUIPMENT OWNER",
+                Approval(source.Approvals, PlantWorkflow.EquipmentReady),
+                Participant(source.Participants, PlantWorkflow.EquipmentOwnerRole) ?? Participant(source.Participants, "Equipment Owner"),
+                "Confirmed ready",
+                source.Permit.CurrentRevision,
+                "PENDING"),
+            PersonCard(
+                "PERMIT RECEIVER / CRAFT",
+                Approval(source.Approvals, "ACCEPTED"),
+                Participant(source.Participants, PlantWorkflow.PermitReceiverRole)
+                    ?? Participant(source.Participants, "Craft / Permit Receiver"),
+                "Accepted",
+                source.Permit.CurrentRevision,
+                "NOT ASSIGNED"),
+            PersonCard(
+                "PERMIT AUTHORIZER",
+                authorizer,
+                Participant(source.Participants, PlantWorkflow.PermitAuthorizerRole),
+                authorizer?.Decision == "ISSUED" ? "Issued" : "Authorized",
+                source.Permit.CurrentRevision,
+                "PENDING"),
         };
         var atmospheric = source.Permit.PermitType is PermitType.HOT_WORK or PermitType.CONFINED_SPACE;
-        AddSpecialist(people, source, "FIRE WATCH", "fireWatch", PermitModuleKind.FIRE_WATCH, source.Permit.PermitType == PermitType.HOT_WORK);
-        AddSpecialist(people, source, "GAS TESTER", "gasTester", PermitModuleKind.ATMOSPHERIC_MONITORING, atmospheric);
-        AddSpecialist(people, source, "CONFINED SPACE ATTENDANT", "attendant", PermitModuleKind.CONFINED_SPACE, source.Permit.PermitType == PermitType.CONFINED_SPACE);
-        AddSpecialist(people, source, "AUTHORIZED ENTRANT", "entrant", PermitModuleKind.CONFINED_SPACE, source.Permit.PermitType == PermitType.CONFINED_SPACE);
-        AddSpecialist(people, source, "COMPETENT PERSON", "competentPerson", PermitModuleKind.EXCAVATION, source.Permit.PermitType == PermitType.EXCAVATION);
-        AddSpecialist(people, source, "QUALIFIED ELECTRICAL WORKER", "qualifiedWorker", PermitModuleKind.LIVE_ELECTRICAL, source.Permit.PermitType == PermitType.LIVE_ELECTRICAL);
-        AddSpecialist(people, source, "SAFETY WATCH", "observer", PermitModuleKind.LIVE_ELECTRICAL, source.Permit.PermitType == PermitType.LIVE_ELECTRICAL);
+        AddSpecialtySignOff(people, source, "FIRE WATCH", QualificationType.FIRE_WATCH, "fireWatch", PermitModuleKind.FIRE_WATCH, source.Permit.PermitType == PermitType.HOT_WORK);
+        AddSpecialtySignOff(people, source, "GAS TESTER", QualificationType.GAS_TESTER, "gasTester", PermitModuleKind.ATMOSPHERIC_MONITORING, atmospheric);
+        AddSpecialtySignOff(people, source, "CONFINED SPACE ATTENDANT", QualificationType.ATTENDANT, "attendant", PermitModuleKind.CONFINED_SPACE, source.Permit.PermitType == PermitType.CONFINED_SPACE);
+        AddSpecialtySignOff(people, source, "AUTHORIZED ENTRANT", QualificationType.AUTHORIZED_ENTRANT, "entrant", PermitModuleKind.CONFINED_SPACE, source.Permit.PermitType == PermitType.CONFINED_SPACE);
+        AddSpecialtySignOff(people, source, "COMPETENT PERSON", QualificationType.COMPETENT_PERSON, "competentPerson", PermitModuleKind.EXCAVATION, source.Permit.PermitType == PermitType.EXCAVATION);
+        AddSpecialtySignOff(people, source, "QUALIFIED ELECTRICAL WORKER", QualificationType.QUALIFIED_ELECTRICAL_WORKER, "qualifiedWorker", PermitModuleKind.LIVE_ELECTRICAL, source.Permit.PermitType == PermitType.LIVE_ELECTRICAL);
+        AddSpecialtySignOff(people, source, "SAFETY WATCH", QualificationType.SAFETY_WATCH, "observer", PermitModuleKind.LIVE_ELECTRICAL, source.Permit.PermitType == PermitType.LIVE_ELECTRICAL);
         return people;
     }
 
-    private static void AddSpecialist(List<DocumentPerson> people, AuthoritativeGeneralWork source, string role, string factName, PermitModuleKind kind, bool typeRequires)
+    private static void AddSpecialtySignOff(
+        List<DocumentPerson> people,
+        AuthoritativeGeneralWork source,
+        string role,
+        QualificationType qualification,
+        string factName,
+        PermitModuleKind kind,
+        bool typeRequires)
     {
+        var ack = Approval(source.Approvals, SpecialtyRequirements.AcknowledgementDecision(qualification));
+        if (ack is not null)
+        {
+            people.Add(PersonCard(role, ack, null, "Acknowledged", source.Permit.CurrentRevision, "PENDING"));
+            return;
+        }
+
+        var assigned = Participant(source.Participants, SpecialtyRequirements.RoleName(qualification));
         var value = source.ModuleFacts.FirstOrDefault(item => item.Name == factName)?.Value?.Trim();
         var applies = typeRequires || source.Modules.Any(item => item.Kind == kind) || source.ModuleFacts.Any(item => item.ModuleKind == kind);
-        if (!applies && string.IsNullOrWhiteSpace(value)) return;
+        if (!applies && string.IsNullOrWhiteSpace(value) && string.IsNullOrWhiteSpace(assigned)) return;
+        if (!string.IsNullOrWhiteSpace(assigned))
+        {
+            people.Add(new DocumentPerson { Role = role, Lines = [assigned!, "Acknowledged: PENDING"] });
+            return;
+        }
+
         people.Add(string.IsNullOrWhiteSpace(value)
             ? new DocumentPerson { Role = role, Lines = ["NOT ASSIGNED"] }
             : new DocumentPerson { Role = role, Lines = [value] });
@@ -581,6 +653,9 @@ public static class GeneralWorkDocuments
         {
             var lines = group
                 .Where(item => !item.Name.Equals("ppe", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(item.Value))
+                // Scope section owns these CORE labels; skip empty obsolete fields from active presentation.
+                .Where(item => group.Key != PermitModuleKind.CORE || !IsScopeOwnedCoreFact(item.Name))
+                .Where(item => !IsObsoleteEmptyCoreFact(item))
                 .OrderBy(item => item.Name, StringComparer.Ordinal)
                 .Select(item => $"{FactLabel(item.Name)}: {item.Value.Trim()}")
                 .ToArray();
@@ -604,6 +679,21 @@ public static class GeneralWorkDocuments
         PermitModuleKind.WORKING_AT_HEIGHT => "WORKING AT HEIGHT",
         _ => kind.ToString().Replace('_', ' '),
     };
+
+    private static bool IsScopeOwnedCoreFact(string name) =>
+        name.Equals("taskType", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("materialInService", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("MATERIALS", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("materialsBeingUsed", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Service / process and Operational coordination are removed from active forms.
+    /// Non-empty historical values still render; empty obsolete rows do not create empty PDF sections.
+    /// </summary>
+    private static bool IsObsoleteEmptyCoreFact(PermitModuleFact item) =>
+        (item.Name.Equals("serviceProcess", StringComparison.OrdinalIgnoreCase)
+         || item.Name.Equals("coordination", StringComparison.OrdinalIgnoreCase))
+        && string.IsNullOrWhiteSpace(item.Value);
 
     private static string FactLabel(string name)
     {
@@ -629,7 +719,6 @@ public static class GeneralWorkDocuments
     {
         var fields = new List<DocumentField>();
         AddFact(fields, "Equipment / system", facts.EquipmentSystem);
-        AddFact(fields, "Operational coordination", facts.Coordination);
         AddFact(fields, "Working at height", facts.HeightControls);
         foreach (var item in facts.Exclusions.OrderBy(entry => entry.Key, StringComparer.Ordinal))
         {

@@ -91,8 +91,14 @@ export function buildReadinessIssues(facts: ReadinessFacts): ReadinessIssue[] {
     issue("WORK_ORDER", "Work order", facts.workOrder.trim() ? "COMPLETE" : "REQUIRED", "authorization", "scope", "Scope", "workOrder", 0),
     issue("HAZARDS", "Hazards", facts.hazards.length > 0 ? "COMPLETE" : "REQUIRED", "authorization", "hazards", "Hazards", undefined, 1),
     issue("CONTROLS", "Controls", facts.controls.length > 0 ? "COMPLETE" : "REQUIRED", "authorization", "controls", "Controls", undefined, 2),
-    issue("PPE", "PPE", facts.ppe.length > 0 ? "COMPLETE" : "REQUIRED", "authorization", "ppe", "PPE", "ppe", 3),
+    issue("PPE", "Plant Standard PPE", facts.ppe.length > 0 ? "COMPLETE" : "REQUIRED", "authorization", "ppe", "PPE", "ppe", 3),
   ];
+  // Relabel detail for plant standard when applied via auto-baseline.
+  const ppeRow = rows.find((item) => item.code === "PPE");
+  if (ppeRow && facts.ppe.length > 0) {
+    ppeRow.detail = "APPLIED";
+    ppeRow.status = "COMPLETE";
+  }
   if (!isOtherArea(facts.areaName)) {
     const index = rows.findIndex((item) => item.code === "OTHER_AREA_DESCRIPTION");
     if (index >= 0) rows.splice(index, 1);

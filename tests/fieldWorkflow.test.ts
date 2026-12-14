@@ -107,7 +107,8 @@ describe("offline submit for review", () => {
     expect(canSubmitForReview({ ...ready, lifecycleStatus: "PENDING_REVIEW" })).toBe(false);
 
     const screen = readFileSync("src/screens/NewPermit.tsx", "utf8");
-    expect(screen).toContain("disabled={!canSubmitForReview(form) || saving}");
+    expect(screen).toContain("Save &amp; continue to sign-offs");
+    expect(screen).toContain("disabled={saving || preparationGaps(form).length > 0}");
     expect(screen).not.toMatch(/disabled=\{[^}\n]*link/);
   });
 });

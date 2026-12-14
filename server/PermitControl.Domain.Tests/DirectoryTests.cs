@@ -585,7 +585,7 @@ public sealed class DirectoryTests
         world.Controls.Add(new PermitControlRecord { Id = Guid.NewGuid(), PermitId = permit.Id, Label = "Barricade" });
         var id = permit.Id;
         var number = permit.PermitNumber;
-        Assert.Equal("permit-not-ready", world.Issue(id, DirectorySeed.Bobby, Pin, 1, Now));
+        Assert.Equal("equipment-owner-signoff-required", world.Issue(id, DirectorySeed.Bobby, Pin, 1, Now));
         Assert.Equal(PermitStatus.DRAFT, permit.Status);
         Assert.Null(world.AssignEquipmentOwner(id, DirectorySeed.Cody, DirectorySeed.Bobby, Now));
         Assert.Equal("equipment-owner-required", world.AcknowledgeEquipment(id, DirectorySeed.Bobby, Pin, 1, Now));

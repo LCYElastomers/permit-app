@@ -1,10 +1,14 @@
-/** Presentation names for the field-workflow codes. The stored code is unchanged. */
+import { APPROVED_HAZARDS, ADDITIONAL_PPE, CONTROL_ADDITIONS, FIRE_EXTINGUISHER_TYPES, PLANT_STANDARD_PPE, WORK_PLATFORMS } from "./plantSafetyCatalogs";
+
+/** Presentation names for catalog codes. Historical codes keep readable labels. */
 const LABELS: Record<string, string> = {
+  // Legacy hazard codes (historical permits)
   atmospheric: "Atmospheric",
   "stored energy": "Stored Energy",
   "chemical exposure": "Chemical Exposure",
   "fire/hot work": "Fire / Hot Work",
-  fall: "Fall",
+  fall: "Working at Heights",
+  FALL: "Working at Heights",
   engulfment: "Engulfment",
   "excavation/cave-in": "Excavation / Cave-In",
   "underground utilities": "Underground Utilities",
@@ -12,6 +16,8 @@ const LABELS: Record<string, string> = {
   water: "Water",
   electrical: "Electrical",
   other: "Other",
+  OTHER: "Other",
+  // Controls
   JSA: "JSA",
   SOP: "SOP",
   LOTO: "LOTO",
@@ -25,7 +31,16 @@ const LABELS: Record<string, string> = {
   H2S: "H2S",
   LEL: "LEL",
   O2: "O2",
+  APR: "APR",
+  ASR: "ASR",
 };
+
+for (const item of APPROVED_HAZARDS) LABELS[item.code] = item.name;
+for (const item of PLANT_STANDARD_PPE) LABELS[item.code] = item.name;
+for (const item of ADDITIONAL_PPE) LABELS[item.code] = item.name;
+for (const item of FIRE_EXTINGUISHER_TYPES) LABELS[item.code] = item.name;
+for (const item of WORK_PLATFORMS) LABELS[item.code] = item.name;
+for (const item of CONTROL_ADDITIONS) LABELS[item.code] = item.name;
 
 export function catalogLabel(code: string): string {
   return LABELS[code] ?? code;

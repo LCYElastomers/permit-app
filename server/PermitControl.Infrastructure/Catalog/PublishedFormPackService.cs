@@ -91,8 +91,30 @@ public sealed class PublishedFormPackService(PermitDbContext database)
             database.FireExtinguisherDefinitions,
             PublishedFormPacks.DefaultFireExtinguishers,
             cancellationToken);
+        var platforms = await LoadOrDefault(
+            database.WorkPlatformDefinitions,
+            PublishedFormPacks.DefaultWorkPlatforms,
+            cancellationToken);
+        var hazards = await LoadHazardsAsync(cancellationToken);
         var ppe = await GetPpeAsync(cancellationToken);
-        return new Phase3CatalogBundle(materials, departments, extinguishers, ppe);
+        return new Phase3CatalogBundle(materials, departments, extinguishers, platforms, hazards, ppe);
+    }
+
+    private async Task<IReadOnlyList<FormCatalogItem>> LoadHazardsAsync(CancellationToken cancellationToken)
+    {
+        var rows = await database.HazardDefinitions.AsNoTracking()
+            .Where(item => item.Enabled)
+            .OrderBy(item => item.DisplayOrder)
+            .ThenBy(item => item.Name)
+            .ToListAsync(cancellationToken);
+        if (rows.Count == 0) return PublishedFormPacks.DefaultHazards;
+        return rows.Select(item => new FormCatalogItem(
+            item.Code,
+            item.Name,
+            "HAZARD",
+            item.IsPlaceholder,
+            item.Enabled,
+            item.DisplayOrder)).ToArray();
     }
 
     private static async Task<IReadOnlyList<FormCatalogItem>> LoadOrDefault<T>(
@@ -111,6 +133,7 @@ public sealed class PublishedFormPackService(PermitDbContext database)
         MaterialDefinition item => new(item.Code, item.Name, "MATERIAL", item.IsPlaceholder, item.Enabled, item.DisplayOrder),
         DepartmentDefinition item => new(item.Code, item.Name, "DEPARTMENT", item.IsPlaceholder, item.Enabled, item.DisplayOrder),
         FireExtinguisherDefinition item => new(item.Code, item.Name, "FIRE_EXTINGUISHER", item.IsPlaceholder, item.Enabled, item.DisplayOrder),
+        WorkPlatformDefinition item => new(item.Code, item.Name, "WORK_PLATFORM", item.IsPlaceholder, item.Enabled, item.DisplayOrder),
         _ => new("", "", "", true, false, 0),
     };
 }
@@ -119,6 +142,8 @@ public sealed record Phase3CatalogBundle(
     IReadOnlyList<FormCatalogItem> Materials,
     IReadOnlyList<FormCatalogItem> Departments,
     IReadOnlyList<FormCatalogItem> FireExtinguishers,
+    IReadOnlyList<FormCatalogItem> WorkPlatforms,
+    IReadOnlyList<FormCatalogItem> Hazards,
     IReadOnlyList<FormCatalogItem> Ppe);
 
 public sealed record PublishedFormPackView(

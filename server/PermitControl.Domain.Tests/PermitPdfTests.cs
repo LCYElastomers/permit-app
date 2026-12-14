@@ -36,6 +36,12 @@ public class PermitPdfTests
         Assert.True(document.Contains("WO-104583"));
         Assert.True(document.Contains("Process opening required? NO"));
         Assert.True(document.Contains("Working at height: Scaffold"));
+        Assert.True(document.Contains("Previous Material in Service"));
+        Assert.True(document.Contains("Materials Being Used"));
+        Assert.True(document.Contains("Water"));
+        Assert.True(document.Contains("Solvent A"));
+        Assert.False(document.Contains("Service / process"));
+        Assert.False(document.Contains("Operational coordination"));
         Assert.True(document.Contains("15:00"));
         Assert.Contains("WORK LOCATION", document.Sections.Select(section => section.Title));
         Assert.Contains("PEOPLE & AUTHORIZATION", document.Sections.Select(section => section.Title));
@@ -438,7 +444,7 @@ public class PermitPdfTests
         Assert.Contains("JSA", controls);
         Assert.Contains("Fire Watch", controls);
         Assert.Contains("PPE", controls);
-        Assert.Contains("AUTHORIZED BY", document.Presentation.People.Select(person => person.Role));
+        Assert.Contains("PERMIT AUTHORIZER", document.Presentation.People.Select(person => person.Role));
         Assert.Equal("ACTIVE", document.Presentation.RunningState);
         var suspended = GeneralWorkDocuments.Compose(Sample(PermitStatus.SUSPENDED), Guid.NewGuid(), GeneratedAt);
         Assert.Equal("SUSPENDED - WORK NOT AUTHORIZED", suspended.Presentation.RunningState);
@@ -747,6 +753,7 @@ public class PermitPdfTests
               "equipmentSystem": "Cooling water",
               "serviceProcess": "Cooling",
               "materialInService": "Water",
+              "materialsBeingUsed": "Solvent A\nGasket compound",
               "coordination": "Operations notified",
               "heightControls": "Scaffold",
               "ppeText": ["Long chemical suit"],

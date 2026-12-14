@@ -62,7 +62,9 @@ public static class ConditionalFormEngine
         var expected = rule.ConditionValue.Trim();
         return code switch
         {
-            "HAZARD" => input.Hazards.Any(item => string.Equals(item, expected, StringComparison.OrdinalIgnoreCase)),
+            "HAZARD" => input.Hazards.Any(item =>
+                string.Equals(item, expected, StringComparison.OrdinalIgnoreCase)
+                || (PlantSafetyCatalogs.IsWorkingAtHeightsHazard(expected) && PlantSafetyCatalogs.IsWorkingAtHeightsHazard(item))),
             "CONTROL" => input.Controls.Any(item => string.Equals(item, expected, StringComparison.OrdinalIgnoreCase)),
             "ACTIVITY" => input.Activities.Any(item => string.Equals(item, expected, StringComparison.OrdinalIgnoreCase)),
             "CLASSIFICATION" => classifications.Applicable.Any(item =>
@@ -87,7 +89,7 @@ public static class ConditionalFormEngine
             : [PermitType.GENERAL_WORK];
         var classifications = PermitClassificationModel.Resolve(selected, classificationCatalog);
         var modules = new HashSet<PermitModuleKind>(PermitRequirementContract.UnionModules(classifications.Applicable.Select(item => item.Code)));
-        if (input.Hazards.Any(item => string.Equals(item, "fall", StringComparison.OrdinalIgnoreCase)))
+        if (input.Hazards.Any(PlantSafetyCatalogs.IsWorkingAtHeightsHazard))
             modules.Add(PermitModuleKind.WORKING_AT_HEIGHT);
         if (input.Activities.Any(item => string.Equals(item, WorkActivityMapping.ControlOfHazardousEnergy, StringComparison.Ordinal)))
             modules.Add(PermitModuleKind.LOTO_ISOLATION);
@@ -120,6 +122,11 @@ public static class ConditionalFormEngine
 
         // Drop required markers for fields that are not visible.
         requiredFields.RemoveWhere(code => !visible.Contains(code));
+        // Ignore rules that target fields removed from the active pack (legacy published rules).
+        requiredFields.RemoveWhere(code =>
+            !pack.Fields.Any(item => item.Enabled && item.Code.Equals(code, StringComparison.OrdinalIgnoreCase)));
+        visible.RemoveWhere(code =>
+            !pack.Fields.Any(item => item.Enabled && item.Code.Equals(code, StringComparison.OrdinalIgnoreCase)));
 
         var blockers = new List<string>();
         if (input.Hazards.Count < 1) blockers.Add("Hazards");
@@ -139,9 +146,19 @@ public static class ConditionalFormEngine
                 blockers.Add($"PPE:{ppe}");
         }
 
-        // Placeholder-only PPE selections do not satisfy readiness.
-        var selectedApproved = input.SelectedPpe.Count(code => !IsPlaceholderPpe(code, ppeCatalog));
-        if (selectedApproved < 1)
+        // Plant Standard PPE (auto-applied) or other approved selections satisfy the PPE gate.
+        // Placeholder-only selections do not. Catalog presence alone is not readiness.
+        var catalog = ppeCatalog is { Count: > 0 }
+            ? ppeCatalog
+            : [.. PublishedFormPacks.DefaultPlantStandardPpe, .. PublishedFormPacks.DefaultAdditionalPpe];
+        var plantStandardCodes = catalog
+            .Where(item => item.Classification.Equals("PLANT_STANDARD", StringComparison.OrdinalIgnoreCase) && item.Enabled && !item.IsPlaceholder)
+            .Select(item => item.Code)
+            .ToArray();
+        var plantStandardApplied = plantStandardCodes.Length > 0
+            && plantStandardCodes.All(code => input.SelectedPpe.Any(item => item.Equals(code, StringComparison.OrdinalIgnoreCase)));
+        var selectedApproved = input.SelectedPpe.Count(code => !IsPlaceholderPpe(code, catalog));
+        if (!plantStandardApplied && selectedApproved < 1)
             blockers.Add("PPE");
 
         foreach (var fieldCode in requiredFields)
@@ -231,17 +248,24 @@ public static class ConditionalFormEngine
 
     private static bool IsAnswerDependentOnly(PublishedFieldDefinition field, PublishedFormPack pack)
     {
-        // Fields that are only introduced via ANSWER rules should not appear from module alone.
-        var answerShow = pack.Rules.Any(rule =>
+        // Fields introduced only via ANSWER / PPE_SELECTED / CONTROL rules stay hidden until gated.
+        static bool IsGate(string code) =>
+            code.Equals("ANSWER", StringComparison.OrdinalIgnoreCase)
+            || code.Equals("PPE_SELECTED", StringComparison.OrdinalIgnoreCase)
+            || code.Equals("CONTROL", StringComparison.OrdinalIgnoreCase)
+            || code.Equals("CLASSIFICATION", StringComparison.OrdinalIgnoreCase)
+            || code.Equals("HAZARD", StringComparison.OrdinalIgnoreCase);
+
+        var gated = pack.Rules.Any(rule =>
             rule.Enabled
-            && rule.ConditionCode.Equals("ANSWER", StringComparison.OrdinalIgnoreCase)
+            && IsGate(rule.ConditionCode)
             && rule.ActionTarget.Equals(field.Code, StringComparison.OrdinalIgnoreCase)
             && (rule.Action.Equals("SHOW_FIELD", StringComparison.OrdinalIgnoreCase)
                 || rule.Action.Equals("REQUIRE_FIELD", StringComparison.OrdinalIgnoreCase)));
-        if (!answerShow) return false;
+        if (!gated) return false;
         var otherShow = pack.Rules.Any(rule =>
             rule.Enabled
-            && !rule.ConditionCode.Equals("ANSWER", StringComparison.OrdinalIgnoreCase)
+            && !IsGate(rule.ConditionCode)
             && rule.ActionTarget.Equals(field.Code, StringComparison.OrdinalIgnoreCase)
             && (rule.Action.Equals("SHOW_FIELD", StringComparison.OrdinalIgnoreCase)
                 || rule.Action.Equals("REQUIRE_FIELD", StringComparison.OrdinalIgnoreCase)));
@@ -293,7 +317,9 @@ public static class ConditionalFormEngine
 
     private static bool IsPlaceholderPpe(string code, IReadOnlyList<FormCatalogItem>? catalog)
     {
-        var source = catalog is { Count: > 0 } ? catalog : PublishedFormPacks.DefaultAdditionalPpe;
+        var source = catalog is { Count: > 0 }
+            ? catalog
+            : [.. PublishedFormPacks.DefaultPlantStandardPpe, .. PublishedFormPacks.DefaultAdditionalPpe];
         var match = source.FirstOrDefault(item => item.Code.Equals(code, StringComparison.OrdinalIgnoreCase));
         if (match is not null) return match.IsPlaceholder;
         // Unknown free-text PPE (legacy draft) is treated as unconfirmed until catalog-approved.

@@ -67,11 +67,11 @@ import {
   type FormSectionId,
 } from "../services/adminPresentation";
 
-type Section = "home" | "users" | "roles" | "qualifications" | "areas" | "equipment" | "contractors" | "work-types" | "templates" | "hazards" | "controls" | "ppe" | "types" | "forms" | "rules" | "system";
+type Section = "home" | "users" | "roles" | "qualifications" | "areas" | "equipment" | "contractors" | "work-types" | "templates" | "hazards" | "controls" | "ppe" | "fire-extinguishers" | "work-platforms" | "types" | "forms" | "rules" | "system";
 type SystemFocus = "link" | "api" | "database" | "sync" | "diagnostics";
 type Notice = { title: string; body: string } | null;
 
-const CATALOGS = new Set(["areas", "equipment", "contractors", "work-types", "templates", "hazards", "controls", "ppe"]);
+const CATALOGS = new Set(["areas", "equipment", "contractors", "work-types", "templates", "hazards", "controls", "ppe", "fire-extinguishers", "work-platforms"]);
 const QUALIFICATIONS = ["GAS_TESTER", "FIRE_WATCH", "ATTENDANT", "AUTHORIZED_ENTRANT", "COMPETENT_PERSON", "QUALIFIED_ELECTRICAL_WORKER", "SAFETY_WATCH"];
 const MODULES = ["CORE", "JSA", "PROCEDURE", "HAZARD_ASSESSMENT", "PPE", "LOTO_ISOLATION", "ATMOSPHERIC_MONITORING", "HOT_WORK", "FIRE_WATCH", "CONFINED_SPACE", "RESCUE", "EXCAVATION", "OPENING_BLINDING", "LIVE_ELECTRICAL", "WORKING_AT_HEIGHT"];
 
@@ -83,7 +83,9 @@ const CATALOG_COPY: Record<string, { title: string; purpose: string; name: strin
   templates: { title: "Templates", purpose: "Starting points for a permit type. The system permit type itself is not renamed.", name: "Template name", code: "Permit type", detail: "Description" },
   hazards: { title: "Hazards", purpose: "Hazard labels that can be selected on a permit.", name: "Hazard", code: "Code", detail: "Description" },
   controls: { title: "Controls", purpose: "Control labels that can be required on a permit.", name: "Control", code: "Code", detail: "Description" },
-  ppe: { title: "PPE", purpose: "Protective equipment that can be required on a permit.", name: "PPE item", code: "Code", detail: "Description" },
+  ppe: { title: "PPE", purpose: "Plant Standard and Additional protective equipment.", name: "PPE item", code: "Code", detail: "Description" },
+  "fire-extinguishers": { title: "Fire Extinguishers", purpose: "Fire extinguisher types for Hot Work controls.", name: "Extinguisher type", code: "Code", detail: "Description" },
+  "work-platforms": { title: "Work Platforms", purpose: "Working at Heights platform choices.", name: "Platform", code: "Code", detail: "Description" },
 };
 
 interface Bundle {
@@ -224,7 +226,7 @@ function Home({ bundle, onOpen, onSystem }: { bundle: Bundle; onOpen: (section: 
       title: "Permit configuration",
       items: [
         { id: "types", title: "Permit Types", purpose: "The six system permit types and the modules each one carries.", meta: `${PERMIT_TYPE_PROFILES.length} system types`, open: () => onOpen("types") },
-        ...["areas", "equipment", "contractors", "work-types", "templates", "hazards", "controls", "ppe"].map((id) => ({
+        ...["areas", "equipment", "contractors", "work-types", "templates", "hazards", "controls", "ppe", "fire-extinguishers", "work-platforms"].map((id) => ({
           id,
           title: CATALOG_COPY[id].title,
           purpose: CATALOG_COPY[id].purpose,

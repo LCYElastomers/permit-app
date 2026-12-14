@@ -15,6 +15,16 @@ public enum SignOffConfirmationMethod
 }
 
 /// <summary>
+/// Confirmation input for a lifecycle decision. Policy selects PIN vs explicit session.
+/// </summary>
+public sealed record SignOffConfirmation(
+    string? Pin,
+    SignOffConfirmationMethod Method,
+    Guid? SessionId,
+    bool RequirePinPolicy,
+    bool PinInfrastructureAvailable = true);
+
+/// <summary>
 /// Accountable sign-off attributes that must be recorded for every decision.
 /// </summary>
 public sealed record SignOffAttribution(

@@ -148,6 +148,7 @@ export function generalWorkPushBody(item: PushablePermitCreate, eventType = "PER
           equipmentSystem: fields.equipmentSystem ?? "",
           serviceProcess: fields.serviceProcess ?? "",
           materialInService: fields.materialInService ?? "",
+          materialsBeingUsed: fields.MATERIALS ?? fields.materialsBeingUsed ?? "",
           coordination: fields.coordination ?? "",
           heightControls: fields.heightControls ?? "",
           exclusions,

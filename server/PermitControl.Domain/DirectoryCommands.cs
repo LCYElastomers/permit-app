@@ -389,17 +389,49 @@ public static class LifecycleCommands
         return recorded with { Approval = null };
     }
 
-    internal static CommandResult Confirmed(UserCredential credential, string pin, DateTimeOffset now, IPinHasher hasher, Guid? deviceId)
+    /// <summary>PIN-only confirmation used by legacy call sites and when policy requires PIN.</summary>
+    internal static CommandResult Confirmed(UserCredential credential, string pin, DateTimeOffset now, IPinHasher hasher, Guid? deviceId) =>
+        Confirm(credential, new SignOffConfirmation(pin, SignOffConfirmationMethod.PIN, null, RequirePinPolicy: true), credential.UserId, now, hasher, deviceId);
+
+    internal static CommandResult Confirm(
+        UserCredential credential,
+        SignOffConfirmation confirmation,
+        Guid sessionUserId,
+        DateTimeOffset now,
+        IPinHasher hasher,
+        Guid? deviceId)
     {
-        if (credential.State == PinCredentialState.CHANGE_REQUIRED) return new CommandResult("pin-change-required");
-        var verified = PinCommands.Verify(credential, pin, now, hasher, deviceId);
-        if (verified.Error is not null) return verified;
-        if (credential.State != PinCredentialState.ACTIVE) return new CommandResult("pin-not-enrolled");
+        if (!SignOffAssurance.ActorMaySign(sessionUserId, credential.UserId))
+            return new CommandResult("signer-mismatch");
+        if (!SignOffAssurance.ConfirmationAllowed(confirmation.Method, confirmation.RequirePinPolicy, confirmation.PinInfrastructureAvailable))
+            return new CommandResult(confirmation.RequirePinPolicy ? "pin-required" : "confirmation-not-allowed");
+
+        if (confirmation.Method == SignOffConfirmationMethod.PIN)
+        {
+            if (credential.State == PinCredentialState.CHANGE_REQUIRED) return new CommandResult("pin-change-required");
+            var verified = PinCommands.Verify(credential, confirmation.Pin ?? "", now, hasher, deviceId);
+            if (verified.Error is not null) return verified;
+            if (credential.State != PinCredentialState.ACTIVE) return new CommandResult("pin-not-enrolled");
+            return new CommandResult(null);
+        }
+
+        // Explicit session confirmation — authenticated session is the assurance step-up.
+        if (credential.State == PinCredentialState.TEMPORARILY_LOCKED) return new CommandResult("pin-locked");
         return new CommandResult(null);
     }
 
-    internal static CommandResult Record(Permit permit, User actor, string actingRole, string decision, PermitEventType type, DateTimeOffset now, Guid? deviceId)
+    internal static CommandResult Record(
+        Permit permit,
+        User actor,
+        string actingRole,
+        string decision,
+        PermitEventType type,
+        DateTimeOffset now,
+        Guid? deviceId,
+        SignOffConfirmationMethod? confirmationMethod = null,
+        Guid? sessionId = null)
     {
+        var method = confirmationMethod?.ToString();
         var approval = new PermitApproval
         {
             Id = Guid.NewGuid(),
@@ -414,6 +446,8 @@ public static class LifecycleCommands
             JobTitleSnapshot = actor.JobTitle,
             ActingRole = actingRole,
             WindowsUsernameSnapshot = actor.WindowsUsername,
+            ConfirmationMethod = method,
+            SessionId = sessionId,
         };
         var ev = new PermitEvent
         {
@@ -431,6 +465,8 @@ public static class LifecycleCommands
             JobTitleSnapshot = actor.JobTitle,
             ActingRole = actingRole,
             WindowsUsernameSnapshot = actor.WindowsUsername,
+            ConfirmationMethod = method,
+            SessionId = sessionId,
         };
         return new CommandResult(null, Approval: approval, Event: ev);
     }
@@ -438,7 +474,7 @@ public static class LifecycleCommands
 
 public static class SpecialtyRequirements
 {
-    public static IReadOnlyList<QualificationType> Missing(PermitType type, IReadOnlyCollection<PermitModuleKind> modules, IReadOnlyCollection<QualificationType> qualified)
+    public static IReadOnlyList<QualificationType> Required(PermitType type, IReadOnlyCollection<PermitModuleKind> modules)
     {
         var required = new List<QualificationType>();
         if (modules.Contains(PermitModuleKind.FIRE_WATCH) || type == PermitType.HOT_WORK) required.Add(QualificationType.FIRE_WATCH);
@@ -461,6 +497,48 @@ public static class SpecialtyRequirements
             if (!required.Contains(QualificationType.GAS_TESTER)) required.Add(QualificationType.GAS_TESTER);
         }
 
-        return required.Where(item => !qualified.Contains(item)).Distinct().ToArray();
+        return required.Distinct().ToArray();
+    }
+
+    public static IReadOnlyList<QualificationType> Missing(PermitType type, IReadOnlyCollection<PermitModuleKind> modules, IReadOnlyCollection<QualificationType> qualified) =>
+        Required(type, modules).Where(item => !qualified.Contains(item)).ToArray();
+
+    public static string RoleName(QualificationType qualification) => qualification.ToString();
+
+    public static string AcknowledgementDecision(QualificationType qualification) => qualification switch
+    {
+        QualificationType.FIRE_WATCH => "FIRE_WATCH_ACKNOWLEDGED",
+        QualificationType.ATTENDANT => "ATTENDANT_ACKNOWLEDGED",
+        QualificationType.AUTHORIZED_ENTRANT => "AUTHORIZED_ENTRANT_ACKNOWLEDGED",
+        QualificationType.GAS_TESTER => "GAS_TESTER_ACKNOWLEDGED",
+        QualificationType.COMPETENT_PERSON => "COMPETENT_PERSON_ACKNOWLEDGED",
+        QualificationType.QUALIFIED_ELECTRICAL_WORKER => "QEW_ACKNOWLEDGED",
+        _ => $"{qualification}_ACKNOWLEDGED",
+    };
+
+    public static string AcknowledgementGap(QualificationType qualification) => qualification switch
+    {
+        QualificationType.FIRE_WATCH => "Fire Watch acknowledgement",
+        QualificationType.ATTENDANT => "Attendant acknowledgement",
+        QualificationType.AUTHORIZED_ENTRANT => "Authorized Entrant acknowledgement",
+        QualificationType.GAS_TESTER => "Gas Tester acknowledgement",
+        QualificationType.COMPETENT_PERSON => "Competent Person acknowledgement",
+        QualificationType.QUALIFIED_ELECTRICAL_WORKER => "Qualified Electrical Worker acknowledgement",
+        _ => $"{qualification} acknowledgement",
+    };
+
+    public static bool TryParseAcknowledgement(string decision, out QualificationType qualification)
+    {
+        foreach (QualificationType item in Enum.GetValues<QualificationType>())
+        {
+            if (AcknowledgementDecision(item).Equals(decision, StringComparison.OrdinalIgnoreCase))
+            {
+                qualification = item;
+                return true;
+            }
+        }
+
+        qualification = default;
+        return false;
     }
 }

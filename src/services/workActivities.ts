@@ -8,6 +8,7 @@ import {
 import { permitType } from "../permitTypes";
 import type { PermitDraft, PermitKind } from "../types";
 import { requiredModules } from "./lifecyclePrompt";
+import { isWorkingAtHeightsHazard } from "./plantSafetyCatalogs";
 
 /** Stable activity codes — never use display labels as identifiers. */
 export const WORK_ACTIVITY_CODES = [
@@ -108,7 +109,7 @@ export function unionModulesForDraft(draft: Pick<PermitDraft, "activities" | "ha
     for (const module of requiredModules(row.code)) modules.add(module);
   }
   for (const module of activityExtraModules(draft.activities ?? [])) modules.add(module);
-  if (draft.hazards.includes("fall")) modules.add("WORKING_AT_HEIGHT");
+  if (draft.hazards.some(isWorkingAtHeightsHazard)) modules.add("WORKING_AT_HEIGHT");
   return [...modules].sort((a, b) => a.localeCompare(b));
 }
 
@@ -145,19 +146,13 @@ export function applicableDetailFields(draft: PermitDraft) {
     : kinds;
   for (const kind of ordered) {
     for (const field of permitType(kind).fields) {
-      if (field.key === "heightControls" && !draft.hazards.includes("fall")) continue;
-      if (field.key === "heightControls" && draft.hazards.includes("fall")) {
-        // WaH is active via hazard; keep the detail field as configuration, not applicability.
-      }
+      if (field.key === "heightControls" && !draft.hazards.some(isWorkingAtHeightsHazard)) continue;
       if (seen.has(field.key)) continue;
       seen.add(field.key);
       fields.push({ ...field, kind });
     }
   }
-  if (draft.hazards.includes("fall") && !seen.has("heightControls")) {
-    const height = permitType("general").fields.find((field) => field.key === "heightControls");
-    if (height) fields.push({ ...height, kind: "general" });
-  }
+  // WaH details come from the published conditional pack, not the legacy heightControls free-text.
   return fields;
 }
 

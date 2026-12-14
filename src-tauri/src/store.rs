@@ -1708,6 +1708,7 @@ fn catalog_name(catalog: &str) -> bool {
             | "materials"
             | "departments"
             | "fire-extinguishers"
+            | "work-platforms"
     )
 }
 

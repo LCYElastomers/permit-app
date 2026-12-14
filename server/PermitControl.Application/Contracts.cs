@@ -77,6 +77,7 @@ public sealed record GeneralWorkPermitSync(
     string? EquipmentSystem,
     string? ServiceProcess,
     string? MaterialInService,
+    string? MaterialsBeingUsed,
     string? Coordination,
     string? HeightControls,
     IReadOnlyDictionary<string, string>? Exclusions,

@@ -7,6 +7,7 @@ import { blockingItemCopy, lifecyclePrompt, presentLifecycleGate } from "../serv
 import { approvalActionLabel, authorizationFacts, authorizationHistory, currentAuthorization, effectiveApprovals, permitWhen, revisionLabel } from "../services/permitDetailPresentation";
 import { acknowledgeEquipment, actOnPlantPermit, assignEquipmentOwner, canPerform, closePlantPermit, copyPlantPermit, correctPlantReadiness, eligibleAssignees, getPlantPermit, listPlantUsers, notifyPlantPermitsChanged, permitFromPlant, pinMessage, returnPlantPermitForCorrection, signPlantCloseout, withdrawPlantAuthorization } from "../services/plantDirectory";
 import { atmosphereFactsForType, buildReadinessIssues, readinessAllowsAuthorization, type ReadinessIssue } from "../services/readinessIssues";
+import { confirmationBody, fetchLifecycleRequiresPin } from "../services/signOff";
 import { CONTROLS, HAZARDS } from "../workflow";
 import { serverPermitType } from "../services/generalWorkDraft";
 import { usePermits } from "../state/PermitStore";
@@ -62,6 +63,7 @@ export function AuthorizationPanel({ permit, onUpdated }: { permit: Permit; onUp
   const { openCorrection, go } = usePermits();
   const record = permit.plantRecord;
   const [pin, setPin] = useState("");
+  const [requirePin, setRequirePin] = useState(true);
   const [confirming, setConfirming] = useState(false);
   const [returning, setReturning] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
@@ -99,6 +101,10 @@ export function AuthorizationPanel({ permit, onUpdated }: { permit: Permit; onUp
     setPin("");
     setConfirming(false);
   }, [identity.user?.id, permit.serverPermitId]);
+  useEffect(() => {
+    if (!identity.token) return;
+    void fetchLifecycleRequiresPin(identity.token).then(setRequirePin).catch(() => setRequirePin(true));
+  }, [identity.token]);
   if (!record || !permit.serverPermitId) return null;
   const effective = effectiveApprovals(record.approvals, record.authorizationHistory ?? []);
   const shown = presentLifecycleGate(lifecyclePrompt({
@@ -294,8 +300,26 @@ export function AuthorizationPanel({ permit, onUpdated }: { permit: Permit; onUp
     }
     setMessage("");
     try {
-      if (action === "acknowledge") await acknowledgeEquipment(identity.token, permit.serverPermitId, pin, record.revision);
-      else await actOnPlantPermit(identity.token, permit.serverPermitId, action, pin, record.revision, shown.actingRole ?? undefined, suspendReason);
+      const policyPin = await fetchLifecycleRequiresPin(identity.token);
+      setRequirePin(policyPin);
+      if (policyPin && !pin.trim()) {
+        setMessage("Enter your Permit Control PIN to continue.");
+        return;
+      }
+      const confirm = confirmationBody(record.revision, policyPin ? pin : null, policyPin);
+      if (action === "acknowledge") {
+        await acknowledgeEquipment(identity.token, permit.serverPermitId, record.revision, {
+          pin: confirm.pin,
+          confirmationMethod: confirm.confirmationMethod,
+        });
+      } else {
+        await actOnPlantPermit(identity.token, permit.serverPermitId, action, record.revision, {
+          pin: confirm.pin,
+          confirmationMethod: confirm.confirmationMethod,
+          actingRole: shown.actingRole ?? undefined,
+          reason: suspendReason,
+        });
+      }
       onUpdated(permitFromPlant(await getPlantPermit(permit.serverPermitId!)));
       notifyPlantPermitsChanged();
       setPin("");
@@ -512,16 +536,27 @@ export function AuthorizationPanel({ permit, onUpdated }: { permit: Permit; onUp
           primaryLabel="Close permit"
           onClose={() => { setClosing(false); setPin(""); setMessage(""); }}
           onSave={() => {
-            if (!identity.token || !permit.serverPermitId) return;
+            const token = identity.token;
+            const serverPermitId = permit.serverPermitId;
+            if (!token || !serverPermitId) return;
             const checklist = closeoutItems.map(([code]) => ({ code, completed: Boolean(closeChecks[code]), notApplicable: !closeChecks[code] && closeoutOptional.has(code) && Boolean(closeNa[code]) }));
-            void closePlantPermit(identity.token, permit.serverPermitId, checklist, closeNotes, pin, record.revision)
-              .then(async () => {
-                onUpdated(permitFromPlant(await getPlantPermit(permit.serverPermitId!)));
-                notifyPlantPermitsChanged();
-                setClosing(false);
-                setPin("");
-              })
-              .catch((error) => setMessage(`${pinMessage(error)} Your closeout remains in the editor.`));
+            void (async () => {
+              const policyPin = await fetchLifecycleRequiresPin(token);
+              setRequirePin(policyPin);
+              if (policyPin && !pin.trim()) {
+                setMessage("Enter your Permit Control PIN to continue.");
+                return;
+              }
+              const confirm = confirmationBody(record.revision, policyPin ? pin : null, policyPin);
+              await closePlantPermit(token, serverPermitId, checklist, closeNotes, record.revision, {
+                pin: confirm.pin,
+                confirmationMethod: confirm.confirmationMethod,
+              });
+              onUpdated(permitFromPlant(await getPlantPermit(serverPermitId)));
+              notifyPlantPermitsChanged();
+              setClosing(false);
+              setPin("");
+            })().catch((error) => setMessage(`${pinMessage(error)} Your closeout remains in the editor.`));
           }}
           error={message || undefined}
         >
@@ -545,22 +580,40 @@ export function AuthorizationPanel({ permit, onUpdated }: { permit: Permit; onUp
           </label>
           <div className="permit-action-row">
             <button type="button" className="btn" onClick={() => {
-              if (!identity.token || !permit.serverPermitId) return;
-              void signPlantCloseout(identity.token, permit.serverPermitId, "EQUIPMENT_OWNER", pin, record.revision)
-                .then(() => refreshPlant())
-                .catch((error) => setMessage(pinMessage(error)));
+              const token = identity.token;
+              const serverPermitId = permit.serverPermitId;
+              if (!token || !serverPermitId) return;
+              void (async () => {
+                const policyPin = await fetchLifecycleRequiresPin(token);
+                const confirm = confirmationBody(record.revision, policyPin ? pin : null, policyPin);
+                await signPlantCloseout(token, serverPermitId, "EQUIPMENT_OWNER", record.revision, {
+                  pin: confirm.pin,
+                  confirmationMethod: confirm.confirmationMethod,
+                });
+                await refreshPlant();
+              })().catch((error) => setMessage(pinMessage(error)));
             }}>Equipment owner sign-off</button>
             <button type="button" className="btn" onClick={() => {
-              if (!identity.token || !permit.serverPermitId) return;
-              void signPlantCloseout(identity.token, permit.serverPermitId, "CRAFT_RECEIVER", pin, record.revision)
-                .then(() => refreshPlant())
-                .catch((error) => setMessage(pinMessage(error)));
+              const token = identity.token;
+              const serverPermitId = permit.serverPermitId;
+              if (!token || !serverPermitId) return;
+              void (async () => {
+                const policyPin = await fetchLifecycleRequiresPin(token);
+                const confirm = confirmationBody(record.revision, policyPin ? pin : null, policyPin);
+                await signPlantCloseout(token, serverPermitId, "CRAFT_RECEIVER", record.revision, {
+                  pin: confirm.pin,
+                  confirmationMethod: confirm.confirmationMethod,
+                });
+                await refreshPlant();
+              })().catch((error) => setMessage(pinMessage(error)));
             }}>Permit receiver sign-off</button>
           </div>
           <p className="correction-copy">Equipment owner: {record.approvals.some((item) => item.decision === "CLOSEOUT_EQUIPMENT_OWNER") ? "signed" : record.equipmentOwner || "not signed"}</p>
           <p className="correction-copy">Permit receiver: {record.approvals.some((item) => item.decision === "CLOSEOUT_PERMIT_RECEIVER") ? "signed" : record.permitReceiver || "not signed"}</p>
           <p className="correction-copy">Permit authorizer signs when this Permit is closed.</p>
-          <PinInput label="PIN" purpose="current" value={pin} onChange={setPin} />
+          {requirePin ? <PinInput label="PIN" purpose="current" value={pin} onChange={setPin} /> : (
+            <p className="correction-copy">Signing as {identity.user?.displayName}. Confirm to record the closeout decision.</p>
+          )}
         </AdminEditorModal>
       ) : null}
       {assigningOwner ? (
@@ -601,7 +654,7 @@ export function AuthorizationPanel({ permit, onUpdated }: { permit: Permit; onUp
           onSave={() => void run()}
           error={message || undefined}
         >
-          <p className="correction-copy">{permit.area || "No area"} · {identity.user?.displayName}</p>
+          <p className="correction-copy">{permit.area || "No area"} · Signing as {identity.user?.displayName}</p>
           {operational === "suspend" ? (
             <label className="form-field">
               <span>Abnormal condition</span>
@@ -615,7 +668,9 @@ export function AuthorizationPanel({ permit, onUpdated }: { permit: Permit; onUp
               </select>
             </label>
           ) : null}
-          <PinInput label="PIN" purpose="current" value={pin} onChange={setPin} />
+          {requirePin ? <PinInput label="PIN" purpose="current" value={pin} onChange={setPin} /> : (
+            <p className="correction-copy">Confirm to record this decision for the authenticated acting user.</p>
+          )}
         </AdminEditorModal>
       ) : null}
       {returning ? (

@@ -28,6 +28,14 @@ public sealed class IdentityController(IDatabaseAvailability database, IPlantDir
         return user is null ? Unauthorized(new { error = "session-required" }) : Ok(user);
     }
 
+    [HttpGet("lifecycle-sign-off-policy")]
+    public async Task<ActionResult<object>> LifecycleSignOffPolicy(CancellationToken cancellationToken)
+    {
+        if (Unavailable() is { } unavailable) return unavailable;
+        var requirePin = await directory.LifecycleRequiresPinAsync(cancellationToken);
+        return Ok(new { requirePinForLifecycleSignOff = requirePin });
+    }
+
     [HttpPost("pin")]
     public Task<ActionResult> Enroll([FromBody] EnrollPinRequest request, CancellationToken cancellationToken) =>
         Run(async () =>

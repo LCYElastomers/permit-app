@@ -8,6 +8,9 @@ public static class PlantWorkflow
 {
     public const string EquipmentOwnerRole = "EQUIPMENT_OWNER";
     public const string EquipmentReady = "EQUIPMENT_READY";
+    public const string PermitReceiverRole = nameof(AppRole.CRAFT_RECEIVER);
+    public const string SupervisorOnDutyRole = "SUPERVISOR_ON_DUTY";
+    public const string PermitAuthorizerRole = nameof(AppRole.PERMIT_AUTHORIZER);
     public const string CloseoutOwner = "CLOSEOUT_EQUIPMENT_OWNER";
     public const string CloseoutReceiver = "CLOSEOUT_PERMIT_RECEIVER";
     public const string CloseoutAuthorizer = "CLOSEOUT_PERMIT_AUTHORIZER";
@@ -33,6 +36,9 @@ public static class PlantWorkflow
         ("PERMIT_SPECIFIC", "Permit-specific closeout requirements complete", true),
     ];
 
+    public static SignOffConfirmation PinConfirmation(string pin, Guid? sessionId = null) =>
+        new(pin, SignOffConfirmationMethod.PIN, sessionId, RequirePinPolicy: true);
+
     public static IReadOnlyList<string> MissingForIssue(
         Permit permit,
         string? areaName,
@@ -53,18 +59,24 @@ public static class PlantWorkflow
         if (controlCount < 1) gaps.Add("Controls");
         if (!atmosphereReady && PermitPreparation.RequiredModules(permit.PermitType).Contains(nameof(PermitModuleKind.ATMOSPHERIC_MONITORING)))
             gaps.Add("Atmospheric Monitoring");
-        if (!approvals.Any(item => item.Decision == EquipmentReady && item.PermitRevision == permit.CurrentRevision)) gaps.Add("Equipment Owner");
-        if (!approvals.Any(item => item.Decision == "ACCEPTED" && item.PermitRevision == permit.CurrentRevision)) gaps.Add("Permit Receiver");
+        if (!HasDecision(approvals, permit.CurrentRevision, EquipmentReady)) gaps.Add("Equipment Owner");
+        if (!HasDecision(approvals, permit.CurrentRevision, "ACCEPTED")) gaps.Add("Permit Receiver");
         if (SpecialtyRequirements.Missing(permit.PermitType, modules, qualified).Count > 0) gaps.Add("Specialty qualifications");
+        foreach (var qualification in SpecialtyRequirements.Required(permit.PermitType, modules))
+        {
+            if (!HasDecision(approvals, permit.CurrentRevision, SpecialtyRequirements.AcknowledgementDecision(qualification)))
+                gaps.Add(SpecialtyRequirements.AcknowledgementGap(qualification));
+        }
+
         if (requirementBlockers is { Count: > 0 })
         {
             foreach (var blocker in requirementBlockers)
             {
-                // Lifecycle already tracks Hazards/Controls/PPE counts — keep field/module-specific blockers.
                 if (blocker is "Hazards" or "Controls" or "PPE") continue;
                 if (!gaps.Contains(blocker, StringComparer.OrdinalIgnoreCase)) gaps.Add(blocker);
             }
         }
+
         return gaps;
     }
 
@@ -80,6 +92,35 @@ public static class PlantWorkflow
         IReadOnlyCollection<QualificationType> qualified,
         IReadOnlyList<string>? requirementBlockers = null) =>
         MissingForIssue(permit, areaName, hazardCount, controlCount, ppeCount, atmosphereReady, approvals, modules, qualified, requirementBlockers).Count == 0;
+
+    public static string? IssueBlockMessage(string gap) => gap switch
+    {
+        "Equipment Owner" => "Equipment Owner sign-off required.",
+        "Permit Receiver" => "Permit Receiver sign-off required.",
+        "Specialty qualifications" => "Specialty qualifications incomplete.",
+        "Controls" => "Required controls incomplete.",
+        "Atmospheric Monitoring" => "Atmospheric monitoring incomplete.",
+        _ when gap.EndsWith("acknowledgement", StringComparison.OrdinalIgnoreCase) => $"{gap} required.",
+        _ when gap.StartsWith("Field:", StringComparison.OrdinalIgnoreCase) => "Required specialty field incomplete.",
+        _ when gap.Equals("PPE", StringComparison.OrdinalIgnoreCase) || gap.Contains("PPE", StringComparison.OrdinalIgnoreCase) => "Required PPE incomplete.",
+        _ => $"{gap} required.",
+    };
+
+    public static CommandResult EnsureAuthorizerParticipant(Permit permit, User authorizer, DateTimeOffset now)
+    {
+        if (!authorizer.Enabled) return new CommandResult("user-disabled");
+        var participant = new PermitParticipant
+        {
+            Id = Guid.NewGuid(),
+            PermitId = permit.Id,
+            RoleName = PermitAuthorizerRole,
+            UserId = authorizer.Id,
+            DisplayName = authorizer.DisplayName,
+        };
+        permit.UpdatedAt = now;
+        if (permit.CreatedBy is null) permit.CreatedBy = authorizer.Id;
+        return new CommandResult(null, Participant: participant);
+    }
 
     public static CommandResult AssignEquipmentOwner(Permit permit, User assignee, User actor, IReadOnlyCollection<string> roles, DateTimeOffset now)
     {
@@ -99,16 +140,170 @@ public static class PlantWorkflow
         return recorded with { Participant = participant };
     }
 
-    public static CommandResult AcknowledgeEquipment(Permit permit, User actor, UserCredential credential, IReadOnlyCollection<string> roles, IReadOnlyList<PermitParticipant> participants, string pin, int revision, DateTimeOffset now, IPinHasher hasher, Guid? deviceId)
+    public static CommandResult AssignPermitReceiver(Permit permit, User assignee, User actor, IReadOnlyCollection<string> roles, DateTimeOffset now)
     {
+        if (!PermitCapabilities.Has(roles, nameof(AppRole.PERMIT_AUTHORIZER))) return new CommandResult("capability-required");
+        if (!assignee.Enabled) return new CommandResult("user-disabled");
+        if (permit.Status is not (PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW or PermitStatus.AUTHORIZED)) return new CommandResult("lifecycle-conflict");
+        var participant = new PermitParticipant
+        {
+            Id = Guid.NewGuid(),
+            PermitId = permit.Id,
+            RoleName = PermitReceiverRole,
+            UserId = assignee.Id,
+            DisplayName = assignee.DisplayName,
+        };
+        permit.UpdatedAt = now;
+        var recorded = LifecycleCommands.Record(permit, actor, nameof(AppRole.PERMIT_AUTHORIZER), "PERMIT_RECEIVER_ASSIGNED", PermitEventType.PERMIT_UPDATED, now, null);
+        return recorded with { Participant = participant };
+    }
+
+    public static CommandResult AssignSupervisorOnDuty(Permit permit, User assignee, User actor, IReadOnlyCollection<string> roles, DateTimeOffset now)
+    {
+        if (!PermitCapabilities.Has(roles, nameof(AppRole.PERMIT_AUTHORIZER))) return new CommandResult("capability-required");
+        if (!assignee.Enabled) return new CommandResult("user-disabled");
+        if (permit.Status is not (PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW or PermitStatus.AUTHORIZED or PermitStatus.ACTIVE)) return new CommandResult("lifecycle-conflict");
+        var participant = new PermitParticipant
+        {
+            Id = Guid.NewGuid(),
+            PermitId = permit.Id,
+            RoleName = SupervisorOnDutyRole,
+            UserId = assignee.Id,
+            DisplayName = assignee.DisplayName,
+        };
+        permit.UpdatedAt = now;
+        var recorded = LifecycleCommands.Record(permit, actor, nameof(AppRole.PERMIT_AUTHORIZER), "SUPERVISOR_ON_DUTY_ASSIGNED", PermitEventType.PERMIT_UPDATED, now, null);
+        return recorded with { Participant = participant };
+    }
+
+    public static CommandResult AssignSpecialty(
+        Permit permit,
+        User assignee,
+        QualificationType qualification,
+        User actor,
+        IReadOnlyCollection<string> roles,
+        DateTimeOffset now)
+    {
+        if (!PermitCapabilities.Has(roles, nameof(AppRole.PERMIT_AUTHORIZER))) return new CommandResult("capability-required");
+        if (!assignee.Enabled) return new CommandResult("user-disabled");
+        if (permit.Status is not (PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW or PermitStatus.AUTHORIZED)) return new CommandResult("lifecycle-conflict");
+        var participant = new PermitParticipant
+        {
+            Id = Guid.NewGuid(),
+            PermitId = permit.Id,
+            RoleName = SpecialtyRequirements.RoleName(qualification),
+            UserId = assignee.Id,
+            DisplayName = assignee.DisplayName,
+        };
+        permit.UpdatedAt = now;
+        var recorded = LifecycleCommands.Record(permit, actor, nameof(AppRole.PERMIT_AUTHORIZER), $"{qualification}_ASSIGNED", PermitEventType.PERMIT_UPDATED, now, null);
+        return recorded with { Participant = participant };
+    }
+
+    public static CommandResult AcknowledgeEquipment(
+        Permit permit,
+        User actor,
+        UserCredential credential,
+        IReadOnlyCollection<string> roles,
+        IReadOnlyList<PermitParticipant> participants,
+        SignOffConfirmation confirmation,
+        int revision,
+        DateTimeOffset now,
+        IPinHasher hasher,
+        Guid? deviceId)
+    {
+        _ = roles;
         if (permit.Status is not (PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW or PermitStatus.AUTHORIZED)) return new CommandResult("lifecycle-conflict");
         if (permit.CurrentRevision != revision) return new CommandResult("revision-conflict");
         var assigned = participants.LastOrDefault(item => item.RoleName == EquipmentOwnerRole && item.UserId is not null);
         if (assigned is null || assigned.UserId != actor.Id) return new CommandResult("equipment-owner-required");
-        var pinError = LifecycleCommands.Confirmed(credential, pin, now, hasher, deviceId);
-        if (pinError.Error is not null) return pinError;
+        var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
+        if (confirmed.Error is not null) return confirmed;
         permit.UpdatedAt = now;
-        return LifecycleCommands.Record(permit, actor, EquipmentOwnerRole, EquipmentReady, PermitEventType.PERMIT_UPDATED, now, deviceId);
+        return LifecycleCommands.Record(permit, actor, EquipmentOwnerRole, EquipmentReady, PermitEventType.PERMIT_UPDATED, now, deviceId, confirmation.Method, confirmation.SessionId);
+    }
+
+    public static CommandResult AcceptReceiver(
+        Permit permit,
+        User actor,
+        UserCredential credential,
+        IReadOnlyCollection<string> roles,
+        IReadOnlyList<PermitParticipant> participants,
+        IReadOnlyList<PermitApproval> approvals,
+        SignOffConfirmation confirmation,
+        int revision,
+        DateTimeOffset now,
+        IPinHasher hasher,
+        Guid? deviceId)
+    {
+        if (!PermitCapabilities.Has(roles, nameof(AppRole.CRAFT_RECEIVER))) return new CommandResult("capability-required");
+        if (permit.Status is not (PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW or PermitStatus.AUTHORIZED)) return new CommandResult("lifecycle-conflict");
+        if (permit.CurrentRevision != revision) return new CommandResult("revision-conflict");
+        // Plant Authorize & Issue path requires Equipment Owner before Receiver.
+        // Classic AUTHORIZED path keeps historical Accept without that gate.
+        if (permit.Status is PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW
+            && !HasDecision(approvals, permit.CurrentRevision, EquipmentReady))
+            return new CommandResult("equipment-owner-signoff-required");
+        var assigned = participants.LastOrDefault(item => item.RoleName == PermitReceiverRole && item.UserId is not null);
+        if (assigned is not null && assigned.UserId != actor.Id) return new CommandResult("permit-receiver-required");
+        var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
+        if (confirmed.Error is not null) return confirmed;
+        permit.UpdatedAt = now;
+        var recorded = LifecycleCommands.Record(permit, actor, PermitReceiverRole, "ACCEPTED", PermitEventType.PERMIT_ACCEPTED, now, deviceId, confirmation.Method, confirmation.SessionId);
+        if (assigned is null)
+        {
+            recorded = recorded with
+            {
+                Participant = new PermitParticipant
+                {
+                    Id = Guid.NewGuid(),
+                    PermitId = permit.Id,
+                    RoleName = PermitReceiverRole,
+                    UserId = actor.Id,
+                    DisplayName = actor.DisplayName,
+                },
+            };
+        }
+
+        return recorded;
+    }
+
+    public static CommandResult AcknowledgeSpecialty(
+        Permit permit,
+        User actor,
+        UserCredential credential,
+        IReadOnlyCollection<string> roles,
+        IReadOnlyList<PermitParticipant> participants,
+        IReadOnlyList<PermitApproval> approvals,
+        IReadOnlyCollection<PermitModuleKind> modules,
+        QualificationType qualification,
+        SignOffConfirmation confirmation,
+        int revision,
+        DateTimeOffset now,
+        IPinHasher hasher,
+        Guid? deviceId)
+    {
+        _ = roles;
+        if (permit.Status is not (PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW or PermitStatus.AUTHORIZED)) return new CommandResult("lifecycle-conflict");
+        if (permit.CurrentRevision != revision) return new CommandResult("revision-conflict");
+        if (!SpecialtyRequirements.Required(permit.PermitType, modules).Contains(qualification)) return new CommandResult("specialty-not-applicable");
+        if (!HasDecision(approvals, permit.CurrentRevision, EquipmentReady)) return new CommandResult("equipment-owner-signoff-required");
+        var role = SpecialtyRequirements.RoleName(qualification);
+        var assigned = participants.LastOrDefault(item => item.RoleName == role && item.UserId is not null);
+        if (assigned is null || assigned.UserId != actor.Id) return new CommandResult("specialty-assignee-required");
+        var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
+        if (confirmed.Error is not null) return confirmed;
+        permit.UpdatedAt = now;
+        return LifecycleCommands.Record(
+            permit,
+            actor,
+            role,
+            SpecialtyRequirements.AcknowledgementDecision(qualification),
+            PermitEventType.PERMIT_UPDATED,
+            now,
+            deviceId,
+            confirmation.Method,
+            confirmation.SessionId);
     }
 
     public static CommandResult Issue(
@@ -124,7 +319,7 @@ public static class PlantWorkflow
         int controlCount,
         int ppeCount,
         bool atmosphereReady,
-        string pin,
+        SignOffConfirmation confirmation,
         int revision,
         DateTimeOffset now,
         IPinHasher hasher,
@@ -134,28 +329,28 @@ public static class PlantWorkflow
         if (!PermitCapabilities.Has(roles, nameof(AppRole.PERMIT_AUTHORIZER))) return new CommandResult("capability-required");
         if (permit.Status is not (PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW)) return new CommandResult("lifecycle-conflict");
         if (permit.CurrentRevision != revision) return new CommandResult("revision-conflict");
-        if (!ReadyToIssue(permit, areaName, hazardCount, controlCount, ppeCount, atmosphereReady, approvals, modules, qualified, requirementBlockers))
-            return new CommandResult("permit-not-ready");
-        var pinError = LifecycleCommands.Confirmed(credential, pin, now, hasher, deviceId);
-        if (pinError.Error is not null) return pinError;
+        var gaps = MissingForIssue(permit, areaName, hazardCount, controlCount, ppeCount, atmosphereReady, approvals, modules, qualified, requirementBlockers);
+        if (gaps.Count > 0) return new CommandResult(IssueErrorCode(gaps[0]));
+        var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
+        if (confirmed.Error is not null) return confirmed;
         permit.Status = PermitStatus.ACTIVE;
         permit.ActivatedAt = now;
         permit.UpdatedAt = now;
         if (permit.CreatedBy is null) permit.CreatedBy = actor.Id;
-        return LifecycleCommands.Record(permit, actor, nameof(AppRole.PERMIT_AUTHORIZER), "ISSUED", PermitEventType.PERMIT_ISSUED, now, deviceId);
+        return LifecycleCommands.Record(permit, actor, nameof(AppRole.PERMIT_AUTHORIZER), "ISSUED", PermitEventType.PERMIT_ISSUED, now, deviceId, confirmation.Method, confirmation.SessionId);
     }
 
-    public static CommandResult Suspend(Permit permit, User actor, UserCredential credential, IReadOnlyCollection<string> roles, string reason, string pin, int revision, DateTimeOffset now, IPinHasher hasher, Guid? deviceId)
+    public static CommandResult Suspend(Permit permit, User actor, UserCredential credential, IReadOnlyCollection<string> roles, string reason, SignOffConfirmation confirmation, int revision, DateTimeOffset now, IPinHasher hasher, Guid? deviceId)
     {
         if (!PermitCapabilities.Has(roles, nameof(AppRole.PERMIT_AUTHORIZER))) return new CommandResult("capability-required");
         if (permit.Status != PermitStatus.ACTIVE) return new CommandResult("lifecycle-conflict");
         if (permit.CurrentRevision != revision) return new CommandResult("revision-conflict");
         if (string.IsNullOrWhiteSpace(reason) || !SuspensionReasons.Contains(reason.Trim())) return new CommandResult("suspension-reason-required");
-        var pinError = LifecycleCommands.Confirmed(credential, pin, now, hasher, deviceId);
-        if (pinError.Error is not null) return pinError;
+        var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
+        if (confirmed.Error is not null) return confirmed;
         permit.Status = PermitStatus.SUSPENDED;
         permit.UpdatedAt = now;
-        var recorded = LifecycleCommands.Record(permit, actor, nameof(AppRole.PERMIT_AUTHORIZER), "SUSPENDED", PermitEventType.PERMIT_SUSPENDED, now, deviceId);
+        var recorded = LifecycleCommands.Record(permit, actor, nameof(AppRole.PERMIT_AUTHORIZER), "SUSPENDED", PermitEventType.PERMIT_SUSPENDED, now, deviceId, confirmation.Method, confirmation.SessionId);
         return recorded with
         {
             Suspension = new PermitSuspension
@@ -170,19 +365,19 @@ public static class PlantWorkflow
         };
     }
 
-    public static CommandResult Reauthorize(Permit permit, User actor, UserCredential credential, IReadOnlyCollection<string> roles, string pin, int revision, DateTimeOffset now, IPinHasher hasher, Guid? deviceId)
+    public static CommandResult Reauthorize(Permit permit, User actor, UserCredential credential, IReadOnlyCollection<string> roles, SignOffConfirmation confirmation, int revision, DateTimeOffset now, IPinHasher hasher, Guid? deviceId)
     {
         if (!PermitCapabilities.Has(roles, nameof(AppRole.PERMIT_AUTHORIZER))) return new CommandResult("capability-required");
         if (permit.Status != PermitStatus.SUSPENDED) return new CommandResult("lifecycle-conflict");
         if (permit.CurrentRevision != revision) return new CommandResult("revision-conflict");
-        var pinError = LifecycleCommands.Confirmed(credential, pin, now, hasher, deviceId);
-        if (pinError.Error is not null) return pinError;
+        var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
+        if (confirmed.Error is not null) return confirmed;
         permit.Status = PermitStatus.ACTIVE;
         permit.UpdatedAt = now;
-        return LifecycleCommands.Record(permit, actor, nameof(AppRole.PERMIT_AUTHORIZER), "REAUTHORIZED", PermitEventType.PERMIT_REAUTHORIZED, now, deviceId);
+        return LifecycleCommands.Record(permit, actor, nameof(AppRole.PERMIT_AUTHORIZER), "REAUTHORIZED", PermitEventType.PERMIT_REAUTHORIZED, now, deviceId, confirmation.Method, confirmation.SessionId);
     }
 
-    public static CommandResult SignCloseout(Permit permit, User actor, UserCredential credential, IReadOnlyCollection<string> roles, IReadOnlyList<PermitParticipant> participants, string role, string pin, int revision, DateTimeOffset now, IPinHasher hasher, Guid? deviceId)
+    public static CommandResult SignCloseout(Permit permit, User actor, UserCredential credential, IReadOnlyCollection<string> roles, IReadOnlyList<PermitParticipant> participants, string role, SignOffConfirmation confirmation, int revision, DateTimeOffset now, IPinHasher hasher, Guid? deviceId)
     {
         if (permit.Status is not (PermitStatus.ACTIVE or PermitStatus.SUSPENDED)) return new CommandResult("lifecycle-conflict");
         if (permit.CurrentRevision != revision) return new CommandResult("revision-conflict");
@@ -206,10 +401,10 @@ public static class PlantWorkflow
             return new CommandResult("closeout-role-invalid");
         }
 
-        var pinError = LifecycleCommands.Confirmed(credential, pin, now, hasher, deviceId);
-        if (pinError.Error is not null) return pinError;
+        var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
+        if (confirmed.Error is not null) return confirmed;
         permit.UpdatedAt = now;
-        return LifecycleCommands.Record(permit, actor, acting, decision, PermitEventType.PERMIT_UPDATED, now, deviceId);
+        return LifecycleCommands.Record(permit, actor, acting, decision, PermitEventType.PERMIT_UPDATED, now, deviceId, confirmation.Method, confirmation.SessionId);
     }
 
     public static CommandResult Close(
@@ -220,7 +415,7 @@ public static class PlantWorkflow
         IReadOnlyList<PermitApproval> approvals,
         IReadOnlyDictionary<string, (bool Completed, bool NotApplicable)> checklist,
         string? notes,
-        string pin,
+        SignOffConfirmation confirmation,
         int revision,
         DateTimeOffset now,
         IPinHasher hasher,
@@ -239,13 +434,13 @@ public static class PlantWorkflow
 
         bool Signed(string decision) => approvals.Any(item => item.Decision == decision && item.PermitRevision == permit.CurrentRevision);
         if (!Signed(CloseoutOwner) || !Signed(CloseoutReceiver)) return new CommandResult("closeout-signoff-required");
-        var pinError = LifecycleCommands.Confirmed(credential, pin, now, hasher, deviceId);
-        if (pinError.Error is not null) return pinError;
+        var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
+        if (confirmed.Error is not null) return confirmed;
         permit.Status = PermitStatus.CLOSED;
         permit.ClosedAt = now;
         permit.AdminReviewState = PermitAdminReviewState.AWAITING_REVIEW;
         permit.UpdatedAt = now;
-        var recorded = LifecycleCommands.Record(permit, actor, nameof(AppRole.PERMIT_AUTHORIZER), CloseoutAuthorizer, PermitEventType.PERMIT_CLOSED, now, deviceId);
+        var recorded = LifecycleCommands.Record(permit, actor, nameof(AppRole.PERMIT_AUTHORIZER), CloseoutAuthorizer, PermitEventType.PERMIT_CLOSED, now, deviceId, confirmation.Method, confirmation.SessionId);
         var items = CloseoutItems.Select(item =>
         {
             checklist.TryGetValue(item.Code, out var answer);
@@ -272,19 +467,19 @@ public static class PlantWorkflow
         };
     }
 
-    public static CommandResult MarkReviewed(Permit permit, User actor, UserCredential credential, IReadOnlyCollection<string> roles, string pin, int revision, DateTimeOffset now, IPinHasher hasher, Guid? deviceId)
+    public static CommandResult MarkReviewed(Permit permit, User actor, UserCredential credential, IReadOnlyCollection<string> roles, SignOffConfirmation confirmation, int revision, DateTimeOffset now, IPinHasher hasher, Guid? deviceId)
     {
         if (!PermitCapabilities.Has(roles, nameof(AppRole.CLOSED_PERMIT_REVIEWER))) return new CommandResult("capability-required");
         if (permit.Status != PermitStatus.CLOSED) return new CommandResult("lifecycle-conflict");
         if (permit.AdminReviewState != PermitAdminReviewState.AWAITING_REVIEW) return new CommandResult("review-not-waiting");
         if (permit.CurrentRevision != revision) return new CommandResult("revision-conflict");
-        var pinError = LifecycleCommands.Confirmed(credential, pin, now, hasher, deviceId);
-        if (pinError.Error is not null) return pinError;
+        var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
+        if (confirmed.Error is not null) return confirmed;
         permit.AdminReviewState = PermitAdminReviewState.REVIEWED;
         permit.ReviewedAt = now;
         permit.ReviewedBy = actor.Id;
         permit.UpdatedAt = now;
-        return LifecycleCommands.Record(permit, actor, nameof(AppRole.CLOSED_PERMIT_REVIEWER), "REVIEWED", PermitEventType.PERMIT_REVIEWED, now, deviceId);
+        return LifecycleCommands.Record(permit, actor, nameof(AppRole.CLOSED_PERMIT_REVIEWER), "REVIEWED", PermitEventType.PERMIT_REVIEWED, now, deviceId, confirmation.Method, confirmation.SessionId);
     }
 
     public static CommandResult CopyForNewWork(Permit source, string permitNumber, User actor, IReadOnlyCollection<string> roles, IReadOnlyList<PermitHazard> hazards, IReadOnlyList<PermitControlRecord> controls, IReadOnlyList<PermitPpe> ppe, DateTimeOffset now)
@@ -318,4 +513,18 @@ public static class PlantWorkflow
             CopiedControls: controls.Select(item => new PermitControlRecord { Id = Guid.NewGuid(), PermitId = copy.Id, Label = item.Label }).ToArray(),
             CopiedPpe: ppe.Select(item => new PermitPpe { Id = Guid.NewGuid(), PermitId = copy.Id, Label = item.Label }).ToArray());
     }
+
+    private static bool HasDecision(IReadOnlyList<PermitApproval> approvals, int revision, string decision) =>
+        approvals.Any(item => item.Decision == decision && item.PermitRevision == revision);
+
+    private static string IssueErrorCode(string gap) => gap switch
+    {
+        "Equipment Owner" => "equipment-owner-signoff-required",
+        "Permit Receiver" => "permit-receiver-signoff-required",
+        "Specialty qualifications" => "specialty-incomplete",
+        _ when gap.Contains("acknowledgement", StringComparison.OrdinalIgnoreCase) => "specialty-signoff-required",
+        _ when gap.StartsWith("Field:", StringComparison.OrdinalIgnoreCase) => "permit-not-ready",
+        "Controls" or "Atmospheric Monitoring" or "Area" or "Equipment" or "Other Area Description" => "permit-not-ready",
+        _ => "permit-not-ready",
+    };
 }

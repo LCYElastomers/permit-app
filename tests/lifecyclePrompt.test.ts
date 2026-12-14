@@ -23,7 +23,7 @@ describe("pending review lifecycle", () => {
     const prompt = lifecyclePrompt({ ...base, status: "PENDING_REVIEW", equipmentOwnerReady: true, receiverAccepted: true });
     expect(prompt.action).toBe("issue");
     expect(prompt.nextTitle).toBe("READY TO AUTHORIZE");
-    expect(prompt.actionLabel).toBe("AUTHORIZE PERMIT");
+    expect(prompt.actionLabel).toBe("AUTHORIZE & ISSUE PERMIT");
     expect(prompt.actingRole).toBe("PERMIT_AUTHORIZER");
     expect(prompt.workAuthorized).toBe(false);
     expect(prompt.detail).toBe("NOT AUTHORIZED FOR WORK");
@@ -70,12 +70,12 @@ describe("pending review lifecycle", () => {
       receiverAccepted: true,
     });
     expect(prompt.nextTitle).toBe("READY TO AUTHORIZE");
-    expect(prompt.actionLabel).toBe("AUTHORIZE PERMIT");
+    expect(prompt.actionLabel).toBe("AUTHORIZE & ISSUE PERMIT");
     expect(prompt.action).toBe("issue");
     expect(prompt.actingRole).toBe("PERMIT_AUTHORIZER");
     expect(prompt.nextDetail).toContain("ready for authorization");
     const gated = presentLifecycleGate(prompt, { plantReady: true, pinActive: true });
-    expect(gated.actionLabel).toBe("AUTHORIZE PERMIT");
+    expect(gated.actionLabel).toBe("AUTHORIZE & ISSUE PERMIT");
     expect(presentLifecycleGate(prompt, { plantReady: false, pinActive: true }).nextTitle).toBe("PLANT CONNECTION REQUIRED");
     expect(presentLifecycleGate(prompt, { plantReady: true, pinActive: false }).nextTitle).toBe("PIN ENROLLMENT REQUIRED");
   });

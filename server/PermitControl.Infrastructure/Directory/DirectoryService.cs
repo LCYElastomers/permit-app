@@ -298,9 +298,9 @@ public sealed class DirectoryService(PermitDbContext database, PublishedFormPack
             LifecycleCommands.Authorize(permit, actor.User, actor.Credential, actor.Roles, approvals, hazards, ppe, allow, pin, revision, Now(), hasher, deviceId), cancellationToken);
     }
 
-    public Task<string?> AcceptAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken) =>
-        ActorLifecycle(token, permitId, (actor, permit, _, _, _, approvals, _, _) =>
-            LifecycleCommands.Accept(permit, actor.User, actor.Credential, actor.Roles, pin, revision, Now(), hasher, deviceId), cancellationToken);
+    public Task<string?> AcceptAsync(string? token, Guid permitId, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken) =>
+        PlantConfirmAsync(token, permitId, pin, confirmationMethod, (actor, permit, _, _, _, _, approvals, participants, _, _, confirmation) =>
+            PlantWorkflow.AcceptReceiver(permit, actor.User, actor.Credential, actor.Roles, participants, approvals, confirmation, revision, Now(), hasher, deviceId), cancellationToken);
 
     public Task<string?> ActivateAsync(string? token, Guid permitId, string pin, int revision, string? actingRole, Guid? deviceId, CancellationToken cancellationToken) =>
         ActorLifecycle(token, permitId, (actor, permit, hazards, ppe, modules, approvals, qualified, history) =>
@@ -363,11 +363,11 @@ public sealed class DirectoryService(PermitDbContext database, PublishedFormPack
         return users.Select(item => new EligibleAssignee(item.Id, item.DisplayName, item.JobTitle, parsed.ToString(), "CURRENT")).ToArray();
     }
 
-    public async Task<string?> IssueAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken)
+    public async Task<string?> IssueAsync(string? token, Guid permitId, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken)
     {
         var blockers = await RequirementBlockersAsync(permitId, cancellationToken);
-        return await PlantAsync(token, permitId, (actor, permit, hazards, controls, ppe, modules, approvals, participants, qualified, atmosphereReady) =>
-            PlantWorkflow.Issue(permit, actor.User, actor.Credential, actor.Roles, approvals, modules, qualified, permit.Area?.Name, hazards, controls, ppe, atmosphereReady, pin, revision, Now(), hasher, deviceId, blockers), cancellationToken);
+        return await PlantConfirmAsync(token, permitId, pin, confirmationMethod, (actor, permit, hazards, controls, ppe, modules, approvals, _, qualified, atmosphereReady, confirmation) =>
+            PlantWorkflow.Issue(permit, actor.User, actor.Credential, actor.Roles, approvals, modules, qualified, permit.Area?.Name, hazards, controls, ppe, atmosphereReady, confirmation, revision, Now(), hasher, deviceId, blockers), cancellationToken);
     }
 
     private async Task<IReadOnlyList<string>> RequirementBlockersAsync(Guid permitId, CancellationToken cancellationToken)
@@ -433,32 +433,68 @@ public sealed class DirectoryService(PermitDbContext database, PublishedFormPack
         return null;
     }
 
-    public Task<string?> AcknowledgeEquipmentAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken) =>
-        PlantAsync(token, permitId, (actor, permit, _, _, _, _, _, participants, _, _) =>
-            PlantWorkflow.AcknowledgeEquipment(permit, actor.User, actor.Credential, actor.Roles, participants, pin, revision, Now(), hasher, deviceId), cancellationToken);
+    public Task<string?> AcknowledgeEquipmentAsync(string? token, Guid permitId, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken) =>
+        PlantConfirmAsync(token, permitId, pin, confirmationMethod, (actor, permit, _, _, _, _, _, participants, _, _, confirmation) =>
+            PlantWorkflow.AcknowledgeEquipment(permit, actor.User, actor.Credential, actor.Roles, participants, confirmation, revision, Now(), hasher, deviceId), cancellationToken);
 
-    public Task<string?> ReauthorizeAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken) =>
-        PlantAsync(token, permitId, (actor, permit, _, _, _, _, _, _, _, _) =>
-            PlantWorkflow.Reauthorize(permit, actor.User, actor.Credential, actor.Roles, pin, revision, Now(), hasher, deviceId), cancellationToken);
-
-    public Task<string?> SuspendPermitAsync(string? token, Guid permitId, string reason, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken) =>
-        PlantAsync(token, permitId, (actor, permit, _, _, _, _, _, _, _, _) =>
-            PlantWorkflow.Suspend(permit, actor.User, actor.Credential, actor.Roles, reason, pin, revision, Now(), hasher, deviceId), cancellationToken);
-
-    public Task<string?> SignCloseoutAsync(string? token, Guid permitId, string role, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken) =>
-        PlantAsync(token, permitId, (actor, permit, _, _, _, _, _, participants, _, _) =>
-            PlantWorkflow.SignCloseout(permit, actor.User, actor.Credential, actor.Roles, participants, role, pin, revision, Now(), hasher, deviceId), cancellationToken);
-
-    public Task<string?> ClosePermitAsync(string? token, Guid permitId, IReadOnlyList<CloseoutAnswer> checklist, string? notes, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken)
+    public Task<string?> AcknowledgeSpecialtyAsync(string? token, Guid permitId, string qualification, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken)
     {
-        var answers = checklist.ToDictionary(item => item.Code, item => (item.Completed, item.NotApplicable));
-        return PlantAsync(token, permitId, (actor, permit, _, _, _, _, approvals, _, _, _) =>
-            PlantWorkflow.Close(permit, actor.User, actor.Credential, actor.Roles, approvals, answers, notes, pin, revision, Now(), hasher, deviceId), cancellationToken);
+        if (!Enum.TryParse<QualificationType>(qualification, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+            return Task.FromResult<string?>("specialty-not-applicable");
+        return PlantConfirmAsync(token, permitId, pin, confirmationMethod, (actor, permit, _, _, _, modules, approvals, participants, _, _, confirmation) =>
+            PlantWorkflow.AcknowledgeSpecialty(permit, actor.User, actor.Credential, actor.Roles, participants, approvals, modules, parsed, confirmation, revision, Now(), hasher, deviceId), cancellationToken);
     }
 
-    public Task<string?> MarkReviewedAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken) =>
-        PlantAsync(token, permitId, (actor, permit, _, _, _, _, _, _, _, _) =>
-            PlantWorkflow.MarkReviewed(permit, actor.User, actor.Credential, actor.Roles, pin, revision, Now(), hasher, deviceId), cancellationToken);
+    public Task<string?> ReauthorizeAsync(string? token, Guid permitId, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken) =>
+        PlantConfirmAsync(token, permitId, pin, confirmationMethod, (actor, permit, _, _, _, _, _, _, _, _, confirmation) =>
+            PlantWorkflow.Reauthorize(permit, actor.User, actor.Credential, actor.Roles, confirmation, revision, Now(), hasher, deviceId), cancellationToken);
+
+    public Task<string?> SuspendPermitAsync(string? token, Guid permitId, string reason, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken) =>
+        PlantConfirmAsync(token, permitId, pin, confirmationMethod, (actor, permit, _, _, _, _, _, _, _, _, confirmation) =>
+            PlantWorkflow.Suspend(permit, actor.User, actor.Credential, actor.Roles, reason, confirmation, revision, Now(), hasher, deviceId), cancellationToken);
+
+    public Task<string?> SignCloseoutAsync(string? token, Guid permitId, string role, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken) =>
+        PlantConfirmAsync(token, permitId, pin, confirmationMethod, (actor, permit, _, _, _, _, _, participants, _, _, confirmation) =>
+            PlantWorkflow.SignCloseout(permit, actor.User, actor.Credential, actor.Roles, participants, role, confirmation, revision, Now(), hasher, deviceId), cancellationToken);
+
+    public Task<string?> ClosePermitAsync(string? token, Guid permitId, IReadOnlyList<CloseoutAnswer> checklist, string? notes, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken)
+    {
+        var answers = checklist.ToDictionary(item => item.Code, item => (item.Completed, item.NotApplicable));
+        return PlantConfirmAsync(token, permitId, pin, confirmationMethod, (actor, permit, _, _, _, _, approvals, _, _, _, confirmation) =>
+            PlantWorkflow.Close(permit, actor.User, actor.Credential, actor.Roles, approvals, answers, notes, confirmation, revision, Now(), hasher, deviceId), cancellationToken);
+    }
+
+    public Task<string?> MarkReviewedAsync(string? token, Guid permitId, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken) =>
+        PlantConfirmAsync(token, permitId, pin, confirmationMethod, (actor, permit, _, _, _, _, _, _, _, _, confirmation) =>
+            PlantWorkflow.MarkReviewed(permit, actor.User, actor.Credential, actor.Roles, confirmation, revision, Now(), hasher, deviceId), cancellationToken);
+
+    public async Task<string?> AssignPermitReceiverAsync(string? token, Guid permitId, Guid assigneeId, CancellationToken cancellationToken)
+    {
+        var actor = await RequireSessionAsync(token, cancellationToken);
+        var assignee = await database.Users.FirstOrDefaultAsync(item => item.Id == assigneeId, cancellationToken) ?? throw new DirectoryRejected("user-disabled");
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        var permit = await database.Permits.FirstOrDefaultAsync(item => item.Id == permitId, cancellationToken);
+        if (permit is null) return "permit-not-found";
+        var error = Apply(PlantWorkflow.AssignPermitReceiver(permit, assignee, actor.User, actor.Roles, Now()));
+        if (error is not null) return error;
+        await database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return null;
+    }
+
+    public async Task<string?> AssignSupervisorOnDutyAsync(string? token, Guid permitId, Guid assigneeId, CancellationToken cancellationToken)
+    {
+        var actor = await RequireSessionAsync(token, cancellationToken);
+        var assignee = await database.Users.FirstOrDefaultAsync(item => item.Id == assigneeId, cancellationToken) ?? throw new DirectoryRejected("user-disabled");
+        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
+        var permit = await database.Permits.FirstOrDefaultAsync(item => item.Id == permitId, cancellationToken);
+        if (permit is null) return "permit-not-found";
+        var error = Apply(PlantWorkflow.AssignSupervisorOnDuty(permit, assignee, actor.User, actor.Roles, Now()));
+        if (error is not null) return error;
+        await database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return null;
+    }
 
     public async Task<(string? Error, Guid? PermitId)> CopyForNewWorkAsync(string? token, Guid permitId, CancellationToken cancellationToken)
     {
@@ -491,9 +527,16 @@ public sealed class DirectoryService(PermitDbContext database, PublishedFormPack
         return await LifecycleAsync(permitId, (permit, hazards, ppe, modules, approvals, qualified, history) => command(actor, permit, hazards, ppe, modules, approvals, qualified, history), cancellationToken);
     }
 
-    private async Task<string?> PlantAsync(string? token, Guid permitId, Func<Actor, Permit, int, int, int, IReadOnlyCollection<PermitModuleKind>, List<PermitApproval>, List<PermitParticipant>, IReadOnlyCollection<QualificationType>, bool, CommandResult> command, CancellationToken cancellationToken)
+    private async Task<string?> PlantConfirmAsync(
+        string? token,
+        Guid permitId,
+        string? pin,
+        string? confirmationMethod,
+        Func<Actor, Permit, int, int, int, IReadOnlyCollection<PermitModuleKind>, List<PermitApproval>, List<PermitParticipant>, IReadOnlyCollection<QualificationType>, bool, SignOffConfirmation, CommandResult> command,
+        CancellationToken cancellationToken)
     {
         var actor = await RequireSessionAsync(token, cancellationToken);
+        var confirmation = await ResolveConfirmationAsync(pin, confirmationMethod, actor.SessionId, cancellationToken);
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
         var permit = await database.Permits.Include(item => item.Area).FirstOrDefaultAsync(item => item.Id == permitId, cancellationToken);
         if (permit is null) return "permit-not-found";
@@ -515,7 +558,7 @@ public sealed class DirectoryService(PermitDbContext database, PublishedFormPack
             atmosphereReady = AtmosphericMonitoring.Satisfied(permit.PermitType, stored.Select(item => (item.Name, item.Value)));
         }
 
-        var error = Apply(command(actor, permit, hazards, controls, ppe, modules, approvals, participants, qualified, atmosphereReady));
+        var error = Apply(command(actor, permit, hazards, controls, ppe, modules, approvals, participants, qualified, atmosphereReady, confirmation));
         if (error is not null) return error;
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -634,7 +677,7 @@ public sealed class DirectoryService(PermitDbContext database, PublishedFormPack
         if (session is null) return null;
         var user = await database.Users.FirstOrDefaultAsync(item => item.Id == session.UserId && item.Enabled, cancellationToken);
         if (user is null) return null;
-        return new Actor(user, await CredentialAsync(user.Id, cancellationToken), await RoleNamesAsync(user.Id, cancellationToken));
+        return new Actor(user, await CredentialAsync(user.Id, cancellationToken), await RoleNamesAsync(user.Id, cancellationToken), session.Id);
     }
 
     private async Task<Actor> RequireSessionAsync(string? token, CancellationToken cancellationToken) =>
@@ -646,6 +689,32 @@ public sealed class DirectoryService(PermitDbContext database, PublishedFormPack
         if (!PermitCapabilities.Has(actor.Roles, capability)) throw new DirectoryRejected("capability-required");
         return actor;
     }
+
+    private async Task<bool> RequirePinPolicyAsync(CancellationToken cancellationToken) =>
+        await database.PermitPolicies.AsNoTracking()
+            .Where(item => item.Key == PermitPolicies.RequirePinForLifecycleSignOff)
+            .Select(item => item.Enabled)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    private async Task<SignOffConfirmation> ResolveConfirmationAsync(string? pin, string? confirmationMethod, Guid sessionId, CancellationToken cancellationToken)
+    {
+        var requirePin = await RequirePinPolicyAsync(cancellationToken);
+        var method = SignOffConfirmationMethod.PIN;
+        if (!string.IsNullOrWhiteSpace(confirmationMethod)
+            && Enum.TryParse<SignOffConfirmationMethod>(confirmationMethod.Trim(), ignoreCase: true, out var parsed))
+        {
+            method = parsed;
+        }
+        else if (!requirePin && string.IsNullOrWhiteSpace(pin))
+        {
+            method = SignOffConfirmationMethod.EXPLICIT_SESSION_CONFIRMATION;
+        }
+
+        return new SignOffConfirmation(pin, method, sessionId, requirePin);
+    }
+
+    public async Task<bool> LifecycleRequiresPinAsync(CancellationToken cancellationToken) =>
+        await RequirePinPolicyAsync(cancellationToken);
 
     private async Task<UserCredential> CredentialAsync(Guid userId, CancellationToken cancellationToken) =>
         await database.UserCredentials.FirstAsync(item => item.UserId == userId, cancellationToken);
@@ -826,7 +895,7 @@ public sealed class DirectoryService(PermitDbContext database, PublishedFormPack
 
     private static DateTimeOffset Now() => DateTimeOffset.UtcNow;
 
-    private sealed record Actor(User User, UserCredential Credential, IReadOnlyList<string> Roles);
+    private sealed record Actor(User User, UserCredential Credential, IReadOnlyList<string> Roles, Guid SessionId);
 }
 
 public sealed class DirectoryRejected(string code) : Exception(code)

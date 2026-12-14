@@ -18,6 +18,8 @@ interface PublishedFormResponse {
     materials?: CatalogItem[];
     departments?: CatalogItem[];
     fireExtinguishers?: CatalogItem[];
+    workPlatforms?: CatalogItem[];
+    hazards?: CatalogItem[];
     ppe?: CatalogItem[];
   };
 }
@@ -66,6 +68,12 @@ export async function refreshPublishedForms(input: {
     }
     if (body.catalogs?.fireExtinguishers?.length) {
       await replaceReferenceCatalog("fire-extinguishers", catalogRows(body.catalogs.fireExtinguishers));
+    }
+    if (body.catalogs?.workPlatforms?.length) {
+      await replaceReferenceCatalog("work-platforms", catalogRows(body.catalogs.workPlatforms));
+    }
+    if (body.catalogs?.hazards?.length) {
+      await replaceReferenceCatalog("hazards", catalogRows(body.catalogs.hazards));
     }
   } catch (error) {
     if (!localStorageUnavailable(error)) return "kept";
