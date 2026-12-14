@@ -1,6 +1,8 @@
 export interface PickerOption {
   id: string;
   label: string;
+  /** Optional section heading for grouped pickers. */
+  group?: string;
 }
 
 /** Search narrows by the visible label. The stored value stays the option id. */

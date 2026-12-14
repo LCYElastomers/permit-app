@@ -244,7 +244,7 @@ public static class GeneralWorkAcceptance
         }
 
         if (push.Body.AreaId == Guid.Empty) return "area-invalid";
-        if (!TryCompany(push.Body.CompanyType, out _)) return "company-type-invalid";
+        if (!TryCompany(push.Body.CompanyType, out var company)) return "company-type-invalid";
         if (Length(push.Body.WorkOrder) > 40) return "work-order-too-long";
         if (Length(push.Body.JobDescription) > 2000) return "job-description-too-long";
         if (Length(push.Body.AreaName) > 120) return "area-name-too-long";
@@ -259,6 +259,12 @@ public static class GeneralWorkAcceptance
         {
             return "label-too-long";
         }
+
+        var companyError = ValidateCompanyRequirement(company, push.Body);
+        if (companyError is not null) return companyError;
+
+        var personnelError = ValidatePersonnel(push.Body);
+        if (personnelError is not null) return personnelError;
 
         return null;
     }
@@ -298,8 +304,8 @@ public static class GeneralWorkAcceptance
             CreatedAt = recordedAt,
         };
         var participants = new List<PermitParticipant>();
-        AddParticipant(participants, permit.Id, "Requester", body.Requester);
-        AddParticipant(participants, permit.Id, "Craft / Permit Receiver", body.Craft);
+        AddShiftSupervisor(participants, permit.Id, body);
+        AddParticipant(participants, permit.Id, PlantWorkflow.CraftParticipantRole, body.Craft);
         var hazards = Labels(body.Hazards).Select(label => new PermitHazard
         {
             Id = Guid.NewGuid(),
@@ -477,6 +483,12 @@ public static class GeneralWorkAcceptance
             return "label-too-long";
         }
 
+        if (TryCompany(push.Body.CompanyType, out var company))
+        {
+            var companyError = ValidateCompanyRequirement(company, push.Body);
+            if (companyError is not null) return companyError;
+        }
+
         return null;
     }
 
@@ -560,7 +572,9 @@ public static class GeneralWorkAcceptance
         Add(facts, "areaName", body.AreaName);
         Add(facts, "otherAreaDescription", body.OtherAreaDescription);
         Add(facts, "equipmentTag", body.EquipmentTag);
-        Add(facts, "companyName", body.CompanyName);
+        Add(facts, "companyName", TryCompany(body.CompanyType, out var companyType)
+            ? ResolvedCompanyName(companyType, body)
+            : body.CompanyName);
         Add(facts, "plannedStartClock", body.PlannedStartClock);
         Add(facts, "plannedExpirationClock", body.PlannedExpirationClock);
         Add(facts, "taskType", body.TaskType);
@@ -671,6 +685,62 @@ public static class GeneralWorkAcceptance
         (values ?? []).Select(value => value.Trim()).Where(value => value.Length > 0).Distinct(StringComparer.Ordinal);
 
     private static int Length(string? value) => value?.Trim().Length ?? 0;
+
+    private static string? ValidatePersonnel(GeneralWorkBody body)
+    {
+        var supervisorCode = PlantDepartments.FactValue(body.ModuleFacts, "shiftSupervisorCode")
+            ?? PlantShiftSupervisors.ByDisplayName(body.Requester)?.Code;
+        if (string.IsNullOrWhiteSpace(body.Requester) && string.IsNullOrWhiteSpace(supervisorCode))
+            return "shift-supervisor-required";
+        if (!string.IsNullOrWhiteSpace(supervisorCode) && !PlantShiftSupervisors.IsApproved(supervisorCode))
+            return "shift-supervisor-invalid";
+        if (string.IsNullOrWhiteSpace(supervisorCode)
+            && !string.IsNullOrWhiteSpace(body.Requester)
+            && !PlantShiftSupervisors.IsApproved(body.Requester))
+            return "shift-supervisor-invalid";
+        if (string.IsNullOrWhiteSpace(body.Craft)) return "craft-name-required";
+        return null;
+    }
+
+    private static void AddShiftSupervisor(List<PermitParticipant> participants, Guid permitId, GeneralWorkBody body)
+    {
+        var code = PlantDepartments.FactValue(body.ModuleFacts, "shiftSupervisorCode");
+        var entry = PlantShiftSupervisors.ByCode(code) ?? PlantShiftSupervisors.ByDisplayName(body.Requester);
+        var name = entry?.DisplayName ?? body.Requester?.Trim();
+        if (string.IsNullOrWhiteSpace(name)) return;
+        participants.Add(new PermitParticipant
+        {
+            Id = Guid.NewGuid(),
+            PermitId = permitId,
+            RoleName = PlantShiftSupervisors.ParticipantRole,
+            UserId = entry?.UserId,
+            DisplayName = name,
+        });
+    }
+
+    private static string? ValidateCompanyRequirement(CompanyType company, GeneralWorkBody body)
+    {
+        if (company == CompanyType.LCY)
+        {
+            var departmentCode = PlantDepartments.FactValue(body.ModuleFacts, "departmentCode");
+            if (!PlantDepartments.IsActiveCode(departmentCode)) return "department-required";
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(body.CompanyName)) return "company-name-required";
+        return null;
+    }
+
+    private static string ResolvedCompanyName(CompanyType company, GeneralWorkBody body)
+    {
+        if (company == CompanyType.LCY)
+        {
+            var fromDepartment = PlantDepartments.CompanyLabel(PlantDepartments.FactValue(body.ModuleFacts, "departmentCode"));
+            if (!string.IsNullOrWhiteSpace(fromDepartment)) return fromDepartment;
+        }
+
+        return body.CompanyName?.Trim() ?? "";
+    }
 
     private static bool TryCompany(string? value, out CompanyType company)
     {

@@ -4,7 +4,7 @@ import { isOtherArea } from "./plantAreas";
 import type { PermitDraft } from "../types";
 import { applicableDetailFields, classificationsFromActivities, unionModulesForDraft } from "./workActivities";
 import { compatibilityPermitType } from "./permitClassification";
-import { evaluateRequirements, selectedPpeFromDraft } from "./conditionalForm";
+import { activeCompanyDisplay, evaluateRequirements, selectedPpeFromDraft } from "./conditionalForm";
 
 export type ReadinessStatus = "COMPLETE" | "REQUIRED" | "INCOMPLETE" | "PENDING" | "NOT APPLICABLE";
 export type CorrectionMode = "scope" | "hazards" | "controls" | "ppe" | "atmosphere" | "person" | "details";
@@ -207,6 +207,30 @@ export function readinessFromDraft(draft: PermitDraft): ReadinessIssue[] {
     assignments: [],
     status: draft.lifecycleStatus || "DRAFT",
   });
+  const companyReady = Boolean(activeCompanyDisplay(draft));
+  if (draft.companyType === "LCY") {
+    issues.splice(4, 0, issue(
+      "DEPARTMENT",
+      "Department",
+      companyReady ? "COMPLETE" : "REQUIRED",
+      "authorization",
+      "scope",
+      "Department",
+      "department",
+      0,
+    ));
+  } else {
+    issues.splice(4, 0, issue(
+      "CONTRACTOR_COMPANY",
+      "Contractor Company",
+      companyReady ? "COMPLETE" : "REQUIRED",
+      "authorization",
+      "scope",
+      "Contractor Company",
+      "contractor-company",
+      0,
+    ));
+  }
   const evaluation = evaluateRequirements(draft);
   const visibleKeys = new Set([
     ...applicableDetailFields(draft).map((field) => field.key),
@@ -215,7 +239,7 @@ export function readinessFromDraft(draft: PermitDraft): ReadinessIssue[] {
   const filtered = issues.filter((issue) => {
     if (!issue.targetField) return true;
     if (issue.targetField === "ppe" || issue.targetField === "electricalPpe") return true;
-    if (issue.code === "PPE" || issue.code === "AREA" || issue.code === "OTHER_AREA_DESCRIPTION" || issue.code === "SCOPE" || issue.code === "WORK_ORDER" || issue.code === "HAZARDS" || issue.code === "CONTROLS") {
+    if (issue.code === "PPE" || issue.code === "AREA" || issue.code === "OTHER_AREA_DESCRIPTION" || issue.code === "SCOPE" || issue.code === "WORK_ORDER" || issue.code === "HAZARDS" || issue.code === "CONTROLS" || issue.code === "DEPARTMENT" || issue.code === "CONTRACTOR_COMPANY") {
       return true;
     }
     return visibleKeys.has(issue.targetField);

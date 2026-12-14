@@ -1832,6 +1832,15 @@ input:-webkit-autofill {
 .picker-list { flex: 0 1 auto; min-height: 0; overflow: auto; touch-action: pan-y; }
 .picker-list .empty { margin: 0; }
 
+.picker-group {
+  padding: 10px 14px 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .picker-option {
   display: flex;
   align-items: center;

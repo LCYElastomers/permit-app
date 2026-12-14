@@ -36,7 +36,9 @@ describe("area picker", () => {
     expect(permit).toContain('label="Area"');
     expect(permit).toContain("searchable={areas.length >= PICKER_SEARCH_MINIMUM}");
     expect(permit).toContain('label="Department"');
-    expect(permit).toContain('label="Contractor company"');
+    expect(permit).toContain("Contractor company");
+    expect(permit).toContain("Enter contractor company name");
+    expect(permit).not.toContain("Or enter contractor manually");
     expect(picker).toContain("visualViewport");
     expect(picker).toContain("pickerViewportFrame");
     expect(picker).toContain("{searchable ? (");
@@ -92,14 +94,16 @@ describe("offline submit for review", () => {
       place: "P-210",
       description: "Weld the spool",
       workOrder: "WO-1",
-      company: "LCY",
-      requester: "Elena Voss",
+      companyType: "LCY" as const,
+      company: "LCY - Mechanical",
+      requester: "Mike Distefano",
       craft: "Jordan Peck",
       plannedStart: "15:00",
       plannedEnd: "19:00",
       hazards: ["heat"],
       controls: ["PPE"],
-      fields: { ppe: "Hard hat" },
+      fields: { ppe: "Hard hat", departmentCode: "MECH", shiftSupervisorCode: "MIKE" },
+      names: { shiftSupervisor: "Mike Distefano", authorizer: "Elena Voss" },
     };
     expect(canSubmitForReview(ready)).toBe(true);
     expect(preparationGaps(ready)).toEqual([]);

@@ -206,12 +206,15 @@ export const DEFAULT_PLANT_STANDARD_PPE: CatalogItem[] = PLANT_STANDARD_PPE.map(
 /** Materials are free-text on the Permit; no selectable catalog in Phase 3. */
 export const DEFAULT_MATERIALS: CatalogItem[] = [];
 
+/** Confirmed LCY departments for Company Type = LCY. */
 export const DEFAULT_DEPARTMENTS: CatalogItem[] = [
-  { code: "OPS", name: "Operations", classification: "DEPARTMENT", isPlaceholder: true, enabled: true, displayOrder: 10 },
-  { code: "MAINT", name: "Maintenance", classification: "DEPARTMENT", isPlaceholder: true, enabled: true, displayOrder: 20 },
-  { code: "ENG", name: "Engineering", classification: "DEPARTMENT", isPlaceholder: true, enabled: true, displayOrder: 30 },
-  { code: "OTHER", name: "Other", classification: "DEPARTMENT", isPlaceholder: false, enabled: true, displayOrder: 900 },
+  { code: "MECH", name: "Mechanical", classification: "DEPARTMENT", isPlaceholder: false, enabled: true, displayOrder: 10 },
+  { code: "CIVIL", name: "Civil", classification: "DEPARTMENT", isPlaceholder: false, enabled: true, displayOrder: 20 },
+  { code: "IE", name: "I&E", classification: "DEPARTMENT", isPlaceholder: false, enabled: true, displayOrder: 30 },
+  { code: "ENG", name: "Engineering", classification: "DEPARTMENT", isPlaceholder: false, enabled: true, displayOrder: 40 },
 ];
+
+export const CONFIRMED_DEPARTMENT_CODES = new Set(DEFAULT_DEPARTMENTS.map((item) => item.code));
 
 export const DEFAULT_FIRE_EXTINGUISHERS: CatalogItem[] = FIRE_EXTINGUISHER_TYPES.map((item) => ({
   code: item.code,
@@ -252,7 +255,34 @@ export function getMaterialsCatalog(): CatalogItem[] {
 }
 
 export function getDepartmentsCatalog(): CatalogItem[] {
-  return cachedDepartments;
+  const rows = cachedDepartments.filter((item) => item.enabled && CONFIRMED_DEPARTMENT_CODES.has(item.code));
+  return rows.length > 0 ? rows : DEFAULT_DEPARTMENTS;
+}
+
+export function departmentDisplayName(code: string | undefined): string | null {
+  if (!code) return null;
+  const match = getDepartmentsCatalog().find((item) => item.code === code);
+  return match?.name ?? null;
+}
+
+export function lcyCompanyLabel(departmentCode: string | undefined): string {
+  const name = departmentDisplayName(departmentCode);
+  return name ? `LCY - ${name}` : "";
+}
+
+export function activeCompanyDisplay(draft: {
+  companyType: "LCY" | "Contractor";
+  company: string;
+  fields: Record<string, string>;
+}): string {
+  if (draft.companyType === "LCY") {
+    return lcyCompanyLabel(draft.fields.departmentCode);
+  }
+  const manual = (draft.fields.contractorCompany ?? "").trim();
+  if (manual) return manual;
+  const company = draft.company.trim();
+  if (company && !company.startsWith("LCY")) return company;
+  return "";
 }
 
 export function getFireExtinguisherCatalog(): CatalogItem[] {

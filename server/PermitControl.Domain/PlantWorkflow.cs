@@ -9,8 +9,10 @@ public static class PlantWorkflow
     public const string EquipmentOwnerRole = "EQUIPMENT_OWNER";
     public const string EquipmentReady = "EQUIPMENT_READY";
     public const string PermitReceiverRole = nameof(AppRole.CRAFT_RECEIVER);
+    public const string CraftParticipantRole = "Craft / Permit Receiver";
     public const string SupervisorOnDutyRole = "SUPERVISOR_ON_DUTY";
     public const string PermitAuthorizerRole = nameof(AppRole.PERMIT_AUTHORIZER);
+    public const string ShiftSupervisorParticipantRole = PlantShiftSupervisors.ParticipantRole;
     public const string CloseoutOwner = "CLOSEOUT_EQUIPMENT_OWNER";
     public const string CloseoutReceiver = "CLOSEOUT_PERMIT_RECEIVER";
     public const string CloseoutAuthorizer = "CLOSEOUT_PERMIT_AUTHORIZER";
@@ -236,7 +238,8 @@ public static class PlantWorkflow
         IPinHasher hasher,
         Guid? deviceId)
     {
-        if (!PermitCapabilities.Has(roles, nameof(AppRole.CRAFT_RECEIVER))) return new CommandResult("capability-required");
+        var canAcceptAsReceiver = PermitCapabilities.Has(roles, nameof(AppRole.CRAFT_RECEIVER));
+        var canRecordOnBehalf = PermitCapabilities.Has(roles, nameof(AppRole.PERMIT_AUTHORIZER));
         if (permit.Status is not (PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW or PermitStatus.AUTHORIZED)) return new CommandResult("lifecycle-conflict");
         if (permit.CurrentRevision != revision) return new CommandResult("revision-conflict");
         // Plant Authorize & Issue path requires Equipment Owner before Receiver.
@@ -245,11 +248,50 @@ public static class PlantWorkflow
             && !HasDecision(approvals, permit.CurrentRevision, EquipmentReady))
             return new CommandResult("equipment-owner-signoff-required");
         var assigned = participants.LastOrDefault(item => item.RoleName == PermitReceiverRole && item.UserId is not null);
-        if (assigned is not null && assigned.UserId != actor.Id) return new CommandResult("permit-receiver-required");
+        var namedCraft = participants.LastOrDefault(item =>
+            item.RoleName == CraftParticipantRole
+            || (item.RoleName == PermitReceiverRole && item.UserId is null));
+        var craftName = namedCraft?.DisplayName?.Trim();
+        if (assigned is not null)
+        {
+            if (!canAcceptAsReceiver) return new CommandResult("capability-required");
+            if (assigned.UserId != actor.Id) return new CommandResult("permit-receiver-required");
+        }
+        else if (!string.IsNullOrWhiteSpace(craftName))
+        {
+            // Named free-text craft: authorizer may record acknowledgement on behalf.
+            if (!canAcceptAsReceiver && !canRecordOnBehalf) return new CommandResult("capability-required");
+        }
+        else if (!canAcceptAsReceiver)
+        {
+            return new CommandResult("capability-required");
+        }
         var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
         if (confirmed.Error is not null) return confirmed;
         permit.UpdatedAt = now;
-        var recorded = LifecycleCommands.Record(permit, actor, PermitReceiverRole, "ACCEPTED", PermitEventType.PERMIT_ACCEPTED, now, deviceId, confirmation.Method, confirmation.SessionId);
+        string? displayOverride = null;
+        string? jobTitleOverride = null;
+        var onBehalf = assigned is null
+            && !string.IsNullOrWhiteSpace(craftName)
+            && !string.Equals(craftName, actor.DisplayName, StringComparison.OrdinalIgnoreCase);
+        if (onBehalf)
+        {
+            displayOverride = craftName;
+            jobTitleOverride = $"Acknowledged by {actor.DisplayName}";
+        }
+
+        var recorded = LifecycleCommands.Record(
+            permit,
+            actor,
+            PermitReceiverRole,
+            "ACCEPTED",
+            PermitEventType.PERMIT_ACCEPTED,
+            now,
+            deviceId,
+            confirmation.Method,
+            confirmation.SessionId,
+            displayOverride,
+            jobTitleOverride);
         if (assigned is null)
         {
             recorded = recorded with
@@ -259,8 +301,8 @@ public static class PlantWorkflow
                     Id = Guid.NewGuid(),
                     PermitId = permit.Id,
                     RoleName = PermitReceiverRole,
-                    UserId = actor.Id,
-                    DisplayName = actor.DisplayName,
+                    UserId = onBehalf ? null : actor.Id,
+                    DisplayName = onBehalf ? craftName! : actor.DisplayName,
                 },
             };
         }
@@ -337,7 +379,9 @@ public static class PlantWorkflow
         permit.ActivatedAt = now;
         permit.UpdatedAt = now;
         if (permit.CreatedBy is null) permit.CreatedBy = actor.Id;
-        return LifecycleCommands.Record(permit, actor, nameof(AppRole.PERMIT_AUTHORIZER), "ISSUED", PermitEventType.PERMIT_ISSUED, now, deviceId, confirmation.Method, confirmation.SessionId);
+        var recorded = LifecycleCommands.Record(permit, actor, nameof(AppRole.PERMIT_AUTHORIZER), "ISSUED", PermitEventType.PERMIT_ISSUED, now, deviceId, confirmation.Method, confirmation.SessionId);
+        var authorizer = EnsureAuthorizerParticipant(permit, actor, now);
+        return recorded with { Participant = authorizer.Participant };
     }
 
     public static CommandResult Suspend(Permit permit, User actor, UserCredential credential, IReadOnlyCollection<string> roles, string reason, SignOffConfirmation confirmation, int revision, DateTimeOffset now, IPinHasher hasher, Guid? deviceId)

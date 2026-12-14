@@ -80,7 +80,7 @@ export function TouchSelect({
   disabled?: boolean;
   searchable?: boolean;
   emptyMessage?: string;
-  options: { id: string; label: string }[];
+  options: { id: string; label: string; group?: string }[];
   onChange: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -213,22 +213,28 @@ export function TouchSelect({
         </div>
         <div className="picker-list" id={listId} role="listbox" aria-labelledby={titleId}>
           {shown.length === 0 ? <p className="empty">{options.length === 0 ? emptyMessage : "No matches."}</p> : null}
-          {shown.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              role="option"
-              aria-selected={option.id === value}
-              className={option.id === value ? "picker-option on" : "picker-option"}
-              onClick={() => {
-                onChange(option.id);
-                close();
-              }}
-            >
-              <span>{option.label}</span>
-              {option.id === value ? <span className="picker-state">SELECTED</span> : null}
-            </button>
-          ))}
+          {shown.map((option, index) => {
+            const previous = shown[index - 1];
+            const showGroup = Boolean(option.group) && option.group !== previous?.group;
+            return (
+              <div key={option.id}>
+                {showGroup ? <div className="picker-group" role="presentation">{option.group}</div> : null}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={option.id === value}
+                  className={option.id === value ? "picker-option on" : "picker-option"}
+                  onClick={() => {
+                    onChange(option.id);
+                    close();
+                  }}
+                >
+                  <span>{option.label}</span>
+                  {option.id === value ? <span className="picker-state">SELECTED</span> : null}
+                </button>
+              </div>
+            );
+          })}
         </div>
       </div>
     </div>

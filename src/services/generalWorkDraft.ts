@@ -13,6 +13,7 @@ import {
   draftPrimaryKind,
   normalizeActivities,
 } from "./workActivities";
+import { activeCompanyDisplay } from "./conditionalForm";
 
 export const WORKING_STATE_VERSION = 3;
 
@@ -157,7 +158,7 @@ export function generalWorkSaveRequest(
     workOrder: draft.workOrder ?? "",
     jobDescription: draft.description ?? "",
     companyType: draft.companyType,
-    companyName: draft.company ?? "",
+    companyName: activeCompanyDisplay(draft),
     requester: draft.requester ?? "",
     craft: draft.craft ?? "",
     permitType: serverPermitType(draftPrimaryKind(draft)),

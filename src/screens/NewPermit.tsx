@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { contractors } from "../data/mock";
 import { areaIdForName, areaPickerMessage, areaSelection } from "../services/areas";
 import { focusSpecifyAreaField, formatAreaLabel, isOtherArea, OTHER_AREA_DESCRIPTION_MAX } from "../services/plantAreas";
 import { PICKER_SEARCH_MINIMUM } from "../services/picker";
@@ -38,8 +37,8 @@ import {
   WORK_ACTIVITIES,
 } from "../services/workActivities";
 import {
+  activeCompanyDisplay,
   DEFAULT_ADDITIONAL_PPE,
-  DEFAULT_DEPARTMENTS,
   DEFAULT_FIRE_EXTINGUISHERS,
   DEFAULT_PLANT_STANDARD_PPE,
   evaluateRequirements,
@@ -48,6 +47,7 @@ import {
   getHazardCatalog,
   getPpeCatalog,
   getWorkPlatformCatalog,
+  lcyCompanyLabel,
   multiSelectValues,
   retainHiddenAnswers,
   toggleMultiSelect,
@@ -70,7 +70,7 @@ import { YesNoControl } from "../components/YesNoControl";
 import { Field, Section, TouchSelect } from "../components/ui";
 import { ContextualBack } from "../components/ContextualBack";
 import { APPROVED_HAZARDS, isWorkingAtHeightsHazard } from "../services/plantSafetyCatalogs";
-const COMPANIES = contractors.filter((item) => item.name !== "LCY").map((item) => item.name);
+import { shiftSupervisorByCode, shiftSupervisorPickerOptions } from "../services/shiftSupervisors";
 
 function hazardOptions(): string[] {
   const cached = getHazardCatalog().filter((item) => item.enabled);
@@ -344,6 +344,7 @@ function ScopeStep({
   patch: (partial: Partial<PermitDraft>) => void;
   catalog: ReturnType<typeof useAreaCatalog>;
 }) {
+  const identity = useIdentity();
   const areas = catalog.status === "ready" ? catalog.areas : [];
   const selected = areas.some((area) => area.id === form.areaId) ? form.areaId : "";
   const unresolved = unresolvedActivities(form.activities ?? []);
@@ -401,100 +402,100 @@ function ScopeStep({
             <button
               type="button"
               className={form.companyType === "LCY" ? "on" : ""}
-              onClick={() => patch({ companyType: "LCY", company: "LCY" })}
+              onClick={() =>
+                patch({
+                  companyType: "LCY",
+                  company: lcyCompanyLabel(form.fields.departmentCode) || form.company,
+                })
+              }
             >
               LCY
             </button>
             <button
               type="button"
               className={form.companyType === "Contractor" ? "on" : ""}
-              onClick={() =>
+              onClick={() => {
+                const retained = (form.fields.contractorCompany ?? "").trim();
                 patch({
                   companyType: "Contractor",
-                  company: form.company === "LCY" ? "" : form.company,
-                })
-              }
+                  company: retained || (form.company.startsWith("LCY") ? "" : form.company),
+                });
+              }}
             >
               Contractor
             </button>
           </div>
         </div>
         {form.companyType === "LCY" ? (
-          <>
-            <TouchSelect
-              label="Department"
-              value={form.fields.departmentCode ?? ""}
-              placeholder="Select department"
-              options={(getDepartmentsCatalog().length ? getDepartmentsCatalog() : DEFAULT_DEPARTMENTS).map((item) => ({
-                id: item.code,
-                label: item.isPlaceholder ? `${item.name} · UNCONFIRMED` : item.name,
-              }))}
-              onChange={(id) => {
-                const dept = (getDepartmentsCatalog().length ? getDepartmentsCatalog() : DEFAULT_DEPARTMENTS).find((item) => item.code === id);
-                patch({
-                  company: dept ? `LCY - ${dept.name}` : "LCY",
-                  fields: {
-                    ...form.fields,
-                    departmentCode: id,
-                    departmentOther: id === "OTHER" ? form.fields.departmentOther ?? "" : "",
-                  },
-                });
-              }}
-            />
-            {(form.fields.departmentCode ?? "") === "OTHER" ? (
-              <label className="form-field">
-                <span>Specify department</span>
-                <input
-                  type="text"
-                  value={form.fields.departmentOther ?? ""}
-                  onChange={(event) =>
-                    patch({
-                      company: event.target.value.trim() ? `LCY - ${event.target.value.trim()}` : "LCY",
-                      fields: { ...form.fields, departmentOther: event.target.value },
-                    })
-                  }
-                />
-              </label>
-            ) : null}
-          </>
+          <TouchSelect
+            label="Department"
+            value={form.fields.departmentCode ?? ""}
+            placeholder="Select department"
+            options={getDepartmentsCatalog().map((item) => ({
+              id: item.code,
+              label: item.name,
+            }))}
+            onChange={(id) => {
+              patch({
+                company: lcyCompanyLabel(id),
+                fields: {
+                  ...form.fields,
+                  departmentCode: id,
+                },
+              });
+            }}
+          />
         ) : (
-          <>
-            <TouchSelect
-              label="Contractor company"
-              value={COMPANIES.includes(form.company) ? form.company : ""}
-              placeholder="Select company"
-              options={COMPANIES.map((company) => ({ id: company, label: company }))}
-              onChange={(id) => patch({ company: id, fields: { ...form.fields, contractorManual: "" } })}
+          <label className="form-field">
+            <span>Contractor company</span>
+            <input
+              type="text"
+              value={form.fields.contractorCompany ?? (form.company.startsWith("LCY") ? "" : form.company)}
+              placeholder="Enter contractor company name"
+              onChange={(event) =>
+                patch({
+                  company: event.target.value,
+                  fields: { ...form.fields, contractorCompany: event.target.value },
+                })
+              }
             />
-            <label className="form-field">
-              <span>Or enter contractor manually</span>
-              <input
-                type="text"
-                value={form.fields.contractorManual ?? (COMPANIES.includes(form.company) ? "" : form.company)}
-                onChange={(event) =>
-                  patch({
-                    company: event.target.value,
-                    fields: { ...form.fields, contractorManual: event.target.value },
-                  })
-                }
-              />
-            </label>
-          </>
+          </label>
         )}
-        <label className="form-field">
-          <span>Requester</span>
-          <input type="text" value={form.requester} onChange={(event) => patch({ requester: event.target.value })} />
-        </label>
+        <TouchSelect
+          label="Shift supervisor"
+          value={form.fields.shiftSupervisorCode ?? ""}
+          placeholder="Select shift supervisor"
+          searchable={false}
+          options={shiftSupervisorPickerOptions()}
+          onChange={(id) => {
+            const selected = shiftSupervisorByCode(id);
+            patch({
+              requester: selected?.displayName ?? "",
+              fields: {
+                ...form.fields,
+                shiftSupervisorCode: id,
+              },
+              names: {
+                ...form.names,
+                shiftSupervisor: selected?.displayName ?? "",
+              },
+            });
+          }}
+        />
         <label className="form-field">
           <span>Craft / permit receiver</span>
-          <input type="text" value={form.craft} onChange={(event) => patch({ craft: event.target.value })} />
+          <input
+            type="text"
+            value={form.craft}
+            placeholder="Enter craft / permit receiver name"
+            onChange={(event) => patch({ craft: event.target.value })}
+          />
         </label>
-        {form.names.authorizer ? (
-          <div className="form-field">
-            <span>Permit authorizer</span>
-            <div className="readonly-value">{form.names.authorizer}</div>
-          </div>
-        ) : null}
+        <div className="form-field">
+          <span>Permit authorizer</span>
+          <div className="readonly-value">{form.names.authorizer || identity.user?.displayName || "—"}</div>
+          <p className="field-help">Populated from the authenticated Permit Control session.</p>
+        </div>
         <div className="form-pair">
           <label className="form-field">
             <span>Planned start</span>
@@ -832,6 +833,16 @@ function reviewStepFor(gap: string): number {
 function openReadinessIssue(onOpen: (step: number) => void, issue: { step: number; targetField?: string }) {
   onOpen(issue.step);
   if (issue.targetField === "specify-area") focusSpecifyAreaField();
+  if (issue.targetField === "department" || issue.targetField === "contractor-company") {
+    window.setTimeout(() => {
+      const label = issue.targetField === "department" ? "Department" : "Contractor company";
+      const match = Array.from(document.querySelectorAll(".form-field span")).find((node) =>
+        (node.textContent ?? "").trim().toLowerCase() === label.toLowerCase(),
+      );
+      const field = match?.closest(".form-field");
+      if (field instanceof HTMLElement) field.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 80);
+  }
 }
 
 function FinalPermitCheck({ form, onOpen }: { form: PermitDraft; onOpen: (step: number) => void }) {
@@ -885,30 +896,44 @@ function FinalPermitCheck({ form, onOpen }: { form: PermitDraft; onOpen: (step: 
         ))}
         <button
           type="button"
-          className={`readiness-row${form.requester.trim() && form.craft.trim() ? " is-complete" : ""}`}
+          className={`readiness-row${form.names.authorizer || form.requester.trim() ? " is-complete" : ""}`}
           onClick={() => onOpen(0)}
         >
-          <span>Work information / personnel</span>
-          <strong>{form.requester.trim() && form.craft.trim() ? "COMPLETE" : "INCOMPLETE ›"}</strong>
+          <span>Permit Authorizer</span>
+          <strong>{form.names.authorizer ? form.names.authorizer : "REQUIRED ›"}</strong>
+        </button>
+        <button
+          type="button"
+          className={`readiness-row${form.requester.trim() ? " is-complete" : ""}`}
+          onClick={() => onOpen(0)}
+        >
+          <span>Shift Supervisor</span>
+          <strong>{form.requester.trim() ? form.requester : "REQUIRED ›"}</strong>
+        </button>
+        <button
+          type="button"
+          className={`readiness-row${form.craft.trim() ? " is-complete" : ""}`}
+          onClick={() => onOpen(0)}
+        >
+          <span>Craft / Permit Receiver</span>
+          <strong>{form.craft.trim() ? form.craft : "REQUIRED ›"}</strong>
         </button>
         <button type="button" className="readiness-row" onClick={() => onOpen(5)}>
           <span>Equipment Owner</span>
           <strong>PENDING ›</strong>
         </button>
-        <button type="button" className="readiness-row" onClick={() => onOpen(5)}>
-          <span>Permit Receiver</span>
-          <strong>PENDING ›</strong>
-        </button>
-        <button type="button" className="readiness-row" onClick={() => onOpen(5)}>
-          <span>Specialty personnel</span>
-          <strong>REVIEW ›</strong>
-        </button>
+        {specialty.length > 0 ? (
+          <button type="button" className="readiness-row" onClick={() => onOpen(3)}>
+            <span>Specialty personnel</span>
+            <strong>REVIEW ›</strong>
+          </button>
+        ) : null}
         <button
           type="button"
           className={`readiness-row${ready && form.names.authorizer ? " is-complete" : ""}`}
           onClick={() => onOpen(5)}
         >
-          <span>Permit Authorizer</span>
+          <span>Authorize &amp; Issue</span>
           <strong>{ready && form.names.authorizer ? "READY ›" : "BLOCKED ›"}</strong>
         </button>
         {ready ? (
@@ -930,7 +955,7 @@ function FinalPermitCheck({ form, onOpen }: { form: PermitDraft; onOpen: (step: 
           <Field label="Equipment / tag" value={form.place} mono />
           <Field label="Work order" value={form.workOrder} mono />
           <Field label="Work description" value={form.description} wide />
-          <Field label="Company" value={form.companyType === "LCY" ? form.company || "LCY" : form.company} />
+          <Field label="Company" value={activeCompanyDisplay(form) || "—"} />
           <Field
             label="Work activities"
             value={activities.length > 0 ? activities.map((item) => item.label).join(", ") : "None selected"}
@@ -1001,11 +1026,9 @@ function FinalPermitCheck({ form, onOpen }: { form: PermitDraft; onOpen: (step: 
       <Section index="04" title="PERSONNEL">
         <div className="field-grid">
           <Field label="Permit Authorizer" value={form.names.authorizer || "—"} />
-          <Field label="Requester" value={form.requester || "—"} />
-          <Field label="Permit Receiver / Craft" value={form.craft || "—"} />
-          <Field label="Shift Supervisor" value={form.names.shiftSupervisor || "—"} />
-          <Field label="Supervisor on Duty" value={form.names.supervisorOnDuty || "—"} />
-          <Field label="Equipment Owner" value={form.names.equipmentOwner || "—"} />
+          <Field label="Shift Supervisor" value={form.names.shiftSupervisor || form.requester || "—"} />
+          <Field label="Craft / Permit Receiver" value={form.craft || "—"} />
+          <Field label="Equipment Owner" value={form.names.equipmentOwner || "Assigned at sign-off"} />
         </div>
       </Section>
 
@@ -1169,18 +1192,18 @@ function AuthorizationStep({
           <article className={receiverSigned ? "auth signed" : "auth"}>
             <header>
               <span className="idx">REQ</span>
-              <h3>Permit Receiver</h3>
+              <h3>Craft / Permit Receiver</h3>
             </header>
-            <div className="auth-name">{plant?.permitReceiver || form.craft || "Assigned person"}</div>
+            <div className="auth-name">{form.craft || plant?.permitReceiver || "Enter craft name on Work Information"}</div>
             <div className="auth-time">{receiverSigned ? "SIGNED" : "PENDING"}</div>
             {!receiverSigned ? (
               <button
                 type="button"
                 className="btn"
-                disabled={!eoSigned}
+                disabled={!eoSigned || !form.craft.trim()}
                 onClick={() => { setMessage(""); setConfirming("CRAFT_RECEIVER"); }}
               >
-                SIGN OFF
+                RECORD ACKNOWLEDGEMENT
               </button>
             ) : null}
           </article>

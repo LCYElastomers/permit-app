@@ -402,8 +402,16 @@ public static class GeneralWorkDocuments
             Party =
             [
                 Field("Company", Company(source, facts)),
-                Field("Requester", Present(Participant(source.Participants, "Requester"))),
-                Field("Permit receiver", Present(Participant(source.Participants, "Craft / Permit Receiver"))),
+                Field(
+                    Participant(source.Participants, PlantShiftSupervisors.ParticipantRole) is not null ? "Shift supervisor" : "Requester",
+                    Present(
+                        Participant(source.Participants, PlantShiftSupervisors.ParticipantRole)
+                        ?? Participant(source.Participants, "Requester"))),
+                Field(
+                    "Craft / permit receiver",
+                    Present(
+                        Participant(source.Participants, PlantWorkflow.CraftParticipantRole)
+                        ?? Participant(source.Participants, PlantWorkflow.PermitReceiverRole))),
             ],
             Validity = Validity(permit, facts),
             Scope = string.IsNullOrWhiteSpace(permit.JobDescription) ? "Work scope not recorded." : permit.JobDescription.Trim(),
@@ -547,9 +555,16 @@ public static class GeneralWorkDocuments
     private static IReadOnlyList<DocumentPerson> People(AuthoritativeGeneralWork source)
     {
         var authorizer = Approval(source.Approvals, "ISSUED") ?? Approval(source.Approvals, "AUTHORIZED");
+        var shiftSupervisor = Participant(source.Participants, PlantShiftSupervisors.ParticipantRole)
+            ?? Participant(source.Participants, nameof(AppRole.SHIFT_SUPERVISOR));
+        var legacyRequester = Participant(source.Participants, "Requester");
         var people = new List<DocumentPerson>
         {
-            PersonCard("REQUESTED BY", Approval(source.Approvals, "SUBMITTED"), Participant(source.Participants, "Requester"), "Submitted", source.Permit.CurrentRevision, "PENDING"),
+            shiftSupervisor is not null
+                ? PersonCard("SHIFT SUPERVISOR", null, shiftSupervisor, "Selected", source.Permit.CurrentRevision, "PENDING")
+                : legacyRequester is not null
+                    ? PersonCard("REQUESTED BY", Approval(source.Approvals, "SUBMITTED"), legacyRequester, "Submitted", source.Permit.CurrentRevision, "PENDING")
+                    : PersonCard("SHIFT SUPERVISOR", null, null, "Selected", source.Permit.CurrentRevision, "PENDING"),
             PersonCard(
                 "EQUIPMENT OWNER",
                 Approval(source.Approvals, PlantWorkflow.EquipmentReady),
@@ -558,10 +573,10 @@ public static class GeneralWorkDocuments
                 source.Permit.CurrentRevision,
                 "PENDING"),
             PersonCard(
-                "PERMIT RECEIVER / CRAFT",
+                "CRAFT / PERMIT RECEIVER",
                 Approval(source.Approvals, "ACCEPTED"),
                 Participant(source.Participants, PlantWorkflow.PermitReceiverRole)
-                    ?? Participant(source.Participants, "Craft / Permit Receiver"),
+                    ?? Participant(source.Participants, PlantWorkflow.CraftParticipantRole),
                 "Accepted",
                 source.Permit.CurrentRevision,
                 "NOT ASSIGNED"),
@@ -753,9 +768,22 @@ public static class GeneralWorkDocuments
 
     private static string Company(AuthoritativeGeneralWork source, GeneralWorkFacts facts)
     {
+        if (source.Permit.CompanyType == CompanyType.LCY)
+        {
+            var departmentCode = source.ModuleFacts
+                .FirstOrDefault(item => string.Equals(item.Name, "departmentCode", StringComparison.OrdinalIgnoreCase))
+                ?.Value;
+            var fromDepartment = PlantDepartments.CompanyLabel(departmentCode);
+            if (!string.IsNullOrWhiteSpace(fromDepartment)) return fromDepartment;
+            var recorded = source.CompanyName ?? facts.CompanyName;
+            if (!string.IsNullOrWhiteSpace(recorded) && recorded.Trim().StartsWith("LCY", StringComparison.OrdinalIgnoreCase))
+                return recorded.Trim();
+            return "LCY";
+        }
+
         var name = source.CompanyName ?? facts.CompanyName;
         if (!string.IsNullOrWhiteSpace(name)) return name.Trim();
-        return source.Permit.CompanyType == CompanyType.LCY ? "LCY" : "Not recorded";
+        return "Not recorded";
     }
 
     private static string? Participant(IReadOnlyList<PermitParticipant> participants, string role) =>

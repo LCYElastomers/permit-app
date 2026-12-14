@@ -48,7 +48,7 @@ export const SIGN_OFF_ATTESTATIONS: Record<string, string> = {
   EQUIPMENT_OWNER:
     "I confirm that the affected equipment/process has been prepared for the work described in this Permit.",
   CRAFT_RECEIVER:
-    "I have reviewed and accepted the Permit, including the work scope, hazards and controls.",
+    "I record Craft / Permit Receiver acknowledgement for the named receiver on this Permit. The authenticated acting user is recorded for accountability.",
   PERMIT_AUTHORIZER:
     "I authorize and issue this Permit. Work is authorized under the conditions recorded on this Permit.",
   FIRE_WATCH: "I acknowledge my Fire Watch responsibilities for this Permit.",
@@ -79,6 +79,12 @@ export function signOffMessage(error: unknown): string {
       return "Only the assigned Equipment Owner can confirm that sign-off.";
     case "permit-receiver-required":
       return "Only the assigned Permit Receiver can accept this Permit.";
+    case "craft-name-required":
+      return "Craft / Permit Receiver name is required before acknowledgement.";
+    case "shift-supervisor-required":
+      return "Shift Supervisor selection is required.";
+    case "shift-supervisor-invalid":
+      return "Select a Shift Supervisor from the approved roster.";
     case "signer-mismatch":
       return "Sign-off must use the authenticated acting user.";
     case "pin-required":

@@ -18,12 +18,9 @@ public static class PublishedFormPacks
     public static IReadOnlyList<FormCatalogItem> DefaultMaterials { get; } = [];
 
     public static IReadOnlyList<FormCatalogItem> DefaultDepartments { get; } =
-    [
-        Item("OPS", "Operations", "DEPARTMENT", true, 10),
-        Item("MAINT", "Maintenance", "DEPARTMENT", true, 20),
-        Item("ENG", "Engineering", "DEPARTMENT", true, 30),
-        Item("OTHER", "Other", "DEPARTMENT", false, 900),
-    ];
+        PlantDepartments.Confirmed
+            .Select(item => Item(item.Code, item.Name, "DEPARTMENT", placeholder: false, item.Order))
+            .ToArray();
 
     public static IReadOnlyList<FormCatalogItem> DefaultFireExtinguishers { get; } =
         PlantSafetyCatalogs.ToFormItems(PlantSafetyCatalogs.FireExtinguisherTypes, "FIRE_EXTINGUISHER");

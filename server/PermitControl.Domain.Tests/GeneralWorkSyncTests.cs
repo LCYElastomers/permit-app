@@ -308,8 +308,12 @@ public sealed class GeneralWorkSyncTests
             JobDescription = "Gauge glass inspection",
             CompanyType = "CONTRACTOR",
             CompanyName = "Gulf Industrial Services",
-            Requester = "Elena Voss",
+            Requester = "Mike Distefano",
             Craft = "Jordan Peck",
+            ModuleFacts =
+            [
+                new ModuleFactInput { Module = "CORE", Name = "shiftSupervisorCode", Value = "MIKE" },
+            ],
             PlannedStartClock = "15:00",
             PlannedExpirationClock = "19:00",
             Hazards = ["slip/trip"],

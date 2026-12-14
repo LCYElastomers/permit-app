@@ -271,9 +271,18 @@ export function preparationGaps(draft: PermitDraft): string[] {
   if (!draft.place.trim()) missing.push("Equipment / location");
   if (!draft.description.trim()) missing.push("Job description");
   if (!draft.workOrder.trim()) missing.push("Work order");
-  if (!draft.company.trim()) missing.push("Company");
-  if (!draft.requester.trim()) missing.push("Requester");
-  if (!draft.craft.trim()) missing.push("Craft / permit receiver");
+  if (draft.companyType === "LCY") {
+    const code = (draft.fields.departmentCode ?? "").trim();
+    if (!code || !["MECH", "CIVIL", "IE", "ENG"].includes(code)) missing.push("Department");
+  } else {
+    const contractor =
+      (draft.fields.contractorCompany ?? "").trim() ||
+      (draft.company.trim().startsWith("LCY") ? "" : draft.company.trim());
+    if (!contractor) missing.push("Contractor Company");
+  }
+  const supervisorCode = (draft.fields.shiftSupervisorCode ?? "").trim();
+  if (!supervisorCode || !draft.requester.trim()) missing.push("Shift Supervisor");
+  if (!draft.craft.trim()) missing.push("Craft / Permit Receiver");
   if (!draft.plannedStart) missing.push("Planned start");
   if (!draft.plannedEnd) missing.push("Planned expiration");
   if (draft.hazards.length === 0) missing.push("At least one hazard");

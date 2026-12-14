@@ -429,7 +429,9 @@ public static class LifecycleCommands
         DateTimeOffset now,
         Guid? deviceId,
         SignOffConfirmationMethod? confirmationMethod = null,
-        Guid? sessionId = null)
+        Guid? sessionId = null,
+        string? displayNameOverride = null,
+        string? jobTitleOverride = null)
     {
         var method = confirmationMethod?.ToString();
         var approval = new PermitApproval
@@ -442,8 +444,8 @@ public static class LifecycleCommands
             DecidedAt = now,
             PermitRevision = permit.CurrentRevision,
             PermitUserCodeSnapshot = actor.PermitUserCode,
-            DisplayNameSnapshot = actor.DisplayName,
-            JobTitleSnapshot = actor.JobTitle,
+            DisplayNameSnapshot = displayNameOverride ?? actor.DisplayName,
+            JobTitleSnapshot = jobTitleOverride ?? actor.JobTitle,
             ActingRole = actingRole,
             WindowsUsernameSnapshot = actor.WindowsUsername,
             ConfirmationMethod = method,
@@ -461,8 +463,8 @@ public static class LifecycleCommands
             DeviceId = deviceId,
             SyncSource = SyncSource.SERVER,
             PermitUserCodeSnapshot = actor.PermitUserCode,
-            DisplayNameSnapshot = actor.DisplayName,
-            JobTitleSnapshot = actor.JobTitle,
+            DisplayNameSnapshot = displayNameOverride ?? actor.DisplayName,
+            JobTitleSnapshot = jobTitleOverride ?? actor.JobTitle,
             ActingRole = actingRole,
             WindowsUsernameSnapshot = actor.WindowsUsername,
             ConfirmationMethod = method,
