@@ -554,27 +554,34 @@ public static class GeneralWorkDocuments
 
     private static IReadOnlyList<DocumentPerson> People(AuthoritativeGeneralWork source)
     {
-        var authorizer = Approval(source.Approvals, "ISSUED") ?? Approval(source.Approvals, "AUTHORIZED");
+        var authorizer = Approval(source.Approvals, "ISSUED", source.Permit.CurrentRevision)
+            ?? Approval(source.Approvals, "AUTHORIZED", source.Permit.CurrentRevision);
         var shiftSupervisor = Participant(source.Participants, PlantShiftSupervisors.ParticipantRole)
             ?? Participant(source.Participants, nameof(AppRole.SHIFT_SUPERVISOR));
         var legacyRequester = Participant(source.Participants, "Requester");
         var people = new List<DocumentPerson>
         {
             shiftSupervisor is not null
-                ? PersonCard("SHIFT SUPERVISOR", null, shiftSupervisor, "Selected", source.Permit.CurrentRevision, "PENDING")
+                ? PersonCard(
+                    "SHIFT SUPERVISOR",
+                    Approval(source.Approvals, PlantWorkflow.ShiftSupervisorAcknowledged, source.Permit.CurrentRevision),
+                    shiftSupervisor,
+                    "Signed",
+                    source.Permit.CurrentRevision,
+                    "PENDING")
                 : legacyRequester is not null
-                    ? PersonCard("REQUESTED BY", Approval(source.Approvals, "SUBMITTED"), legacyRequester, "Submitted", source.Permit.CurrentRevision, "PENDING")
+                    ? PersonCard("REQUESTED BY", Approval(source.Approvals, "SUBMITTED", source.Permit.CurrentRevision), legacyRequester, "Submitted", source.Permit.CurrentRevision, "PENDING")
                     : PersonCard("SHIFT SUPERVISOR", null, null, "Selected", source.Permit.CurrentRevision, "PENDING"),
             PersonCard(
                 "EQUIPMENT OWNER",
-                Approval(source.Approvals, PlantWorkflow.EquipmentReady),
+                Approval(source.Approvals, PlantWorkflow.EquipmentReady, source.Permit.CurrentRevision),
                 Participant(source.Participants, PlantWorkflow.EquipmentOwnerRole) ?? Participant(source.Participants, "Equipment Owner"),
                 "Confirmed ready",
                 source.Permit.CurrentRevision,
                 "PENDING"),
             PersonCard(
                 "CRAFT / PERMIT RECEIVER",
-                Approval(source.Approvals, "ACCEPTED"),
+                Approval(source.Approvals, "ACCEPTED", source.Permit.CurrentRevision),
                 Participant(source.Participants, PlantWorkflow.PermitReceiverRole)
                     ?? Participant(source.Participants, PlantWorkflow.CraftParticipantRole),
                 "Accepted",
@@ -608,7 +615,7 @@ public static class GeneralWorkDocuments
         PermitModuleKind kind,
         bool typeRequires)
     {
-        var ack = Approval(source.Approvals, SpecialtyRequirements.AcknowledgementDecision(qualification));
+        var ack = Approval(source.Approvals, SpecialtyRequirements.AcknowledgementDecision(qualification), source.Permit.CurrentRevision);
         if (ack is not null)
         {
             people.Add(PersonCard(role, ack, null, "Acknowledged", source.Permit.CurrentRevision, "PENDING"));
@@ -634,10 +641,14 @@ public static class GeneralWorkDocuments
     {
         if (approval is not null)
         {
+            var inPerson = string.Equals(approval.ConfirmationMethod, nameof(SignOffConfirmationMethod.IN_PERSON_SIGNATURE), StringComparison.Ordinal);
             var lines = new List<string> { approval.DisplayNameSnapshot!.Trim() };
-            if (!string.IsNullOrWhiteSpace(approval.PermitUserCodeSnapshot)) lines.Add(approval.PermitUserCodeSnapshot.Trim());
-            if (!string.IsNullOrWhiteSpace(approval.JobTitleSnapshot)) lines.Add(approval.JobTitleSnapshot.Trim());
-            if (!string.IsNullOrWhiteSpace(approval.ActingRole)) lines.Add(ActingAuthority(approval.ActingRole));
+            if (!inPerson && !string.IsNullOrWhiteSpace(approval.PermitUserCodeSnapshot)) lines.Add(approval.PermitUserCodeSnapshot.Trim());
+            if (!string.IsNullOrWhiteSpace(approval.JobTitleSnapshot)
+                && !approval.JobTitleSnapshot.StartsWith("Acknowledged by ", StringComparison.OrdinalIgnoreCase))
+                lines.Add(approval.JobTitleSnapshot.Trim());
+            if (!inPerson && !string.IsNullOrWhiteSpace(approval.ActingRole)) lines.Add(ActingAuthority(approval.ActingRole));
+            if (inPerson) lines.Add("In-person signature");
             var recorded = $"{timeLabel}: {Stamp(approval.DecidedAt)}";
             if (approval.PermitRevision > 0 && approval.PermitRevision != currentRevision)
             {
@@ -656,10 +667,21 @@ public static class GeneralWorkDocuments
         return new DocumentPerson { Role = role, Lines = [missing] };
     }
 
-    private static PermitApproval? Approval(IReadOnlyList<PermitApproval> approvals, string decision) =>
-        approvals.Where(item => item.Decision == decision && item.DecidedAt is not null && !string.IsNullOrWhiteSpace(item.DisplayNameSnapshot))
+    private static PermitApproval? Approval(IReadOnlyList<PermitApproval> approvals, string decision, int revision)
+    {
+        bool Readable(PermitApproval item) =>
+            item.Decision == decision
+            && item.InvalidatedAt is null
+            && item.DecidedAt is not null
+            && !string.IsNullOrWhiteSpace(item.DisplayNameSnapshot);
+        var current = approvals.Where(item => Readable(item) && item.PermitRevision == revision)
             .OrderBy(item => item.DecidedAt)
             .LastOrDefault();
+        if (current is not null) return current;
+        return approvals.Where(Readable)
+            .OrderBy(item => item.DecidedAt)
+            .LastOrDefault();
+    }
 
     private static IReadOnlyList<DocumentSection> ModuleFactSections(IReadOnlyList<PermitModuleFact> facts)
     {

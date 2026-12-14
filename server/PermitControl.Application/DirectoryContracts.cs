@@ -25,6 +25,8 @@ public interface IPlantDirectory
     Task<string?> SubmitAsync(string? token, Guid permitId, Guid? deviceId, CancellationToken cancellationToken);
     Task<string?> AuthorizeAsync(string? token, Guid permitId, string pin, int revision, Guid? deviceId, CancellationToken cancellationToken);
     Task<string?> AcceptAsync(string? token, Guid permitId, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken);
+    Task<string?> AcknowledgeShiftSupervisorAsync(string? token, Guid permitId, string? pin, int revision, Guid? deviceId, string? confirmationMethod, Guid? claimedSignerUserId, CancellationToken cancellationToken);
+    Task<string?> RecordManualSignOffAsync(string? token, Guid permitId, string role, int revision, Guid? deviceId, string signatureStrokes, Guid? claimedSignerUserId, CancellationToken cancellationToken);
     Task<string?> ActivateAsync(string? token, Guid permitId, string pin, int revision, string? actingRole, Guid? deviceId, CancellationToken cancellationToken);
     Task<string?> ReturnForCorrectionAsync(string? token, Guid permitId, int revision, Guid? deviceId, CancellationToken cancellationToken);
     Task<string?> WithdrawAuthorizationAsync(string? token, Guid permitId, string pin, int revision, string? reason, string? comments, Guid? deviceId, CancellationToken cancellationToken);

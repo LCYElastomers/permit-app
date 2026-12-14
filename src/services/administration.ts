@@ -87,8 +87,10 @@ export async function publishedVersion(token: string) {
   return apiRequest<number>(`/api/v1/administration/forms/version`, { headers: headers(token) });
 }
 
+const publicationOwned = new Set(["hazards", "controls", "ppe", "fire-extinguishers", "work-platforms", "departments", "work-types", "materials"]);
+
 async function cacheCatalog(token: string, catalog: string) {
-  if (!tauriAvailable() || catalog === "areas") return;
+  if (!tauriAvailable() || catalog === "areas" || publicationOwned.has(catalog)) return;
   const rows = await listCatalog(token, catalog);
   const cached: CatalogCacheRow[] = rows.map((row) => ({
     id: row.id,

@@ -49,12 +49,28 @@ public sealed class PersonnelModelTests
         });
         Assert.Null(world.AssignEquipmentOwner(permit.Id, DirectorySeed.Cody, DirectorySeed.Bobby, Now));
         Assert.Null(world.AcknowledgeEquipment(permit.Id, DirectorySeed.Cody, Pin, 1, Now));
-        Assert.Null(world.Accept(permit.Id, DirectorySeed.Bobby, Pin, 1, Now.AddMinutes(1)));
-        var accepted = world.Approvals.Single(item => item.Decision == "ACCEPTED");
-        Assert.Equal("Jordan Peck", accepted.DisplayNameSnapshot);
-        Assert.Equal(DirectorySeed.Bobby, accepted.UserId);
-        Assert.Equal("Acknowledged by Bobby Fitzgerald", accepted.JobTitleSnapshot);
-        Assert.Equal(nameof(SignOffConfirmationMethod.PIN), accepted.ConfirmationMethod);
+        Assert.Equal("signature-required", world.Accept(permit.Id, DirectorySeed.Bobby, Pin, 1, Now.AddMinutes(1)));
+        var actor = world.Users.First(item => item.Id == DirectorySeed.Bobby);
+        var result = PlantWorkflow.RecordManualSignOff(
+            permit,
+            actor,
+            world.Credentials.First(item => item.UserId == actor.Id),
+            world.RolesOf(actor.Id),
+            world.Participants.Where(item => item.PermitId == permit.Id).ToList(),
+            world.Approvals.Where(item => item.PermitId == permit.Id).ToList(),
+            "CRAFT_RECEIVER",
+            new SignOffConfirmation(null, SignOffConfirmationMethod.IN_PERSON_SIGNATURE, Guid.NewGuid(), false, true, "12,40 18,44", null),
+            1,
+            Now.AddMinutes(1),
+            Argon2PinHasher.Interactive,
+            null);
+        Assert.Null(result.Error);
+        Assert.Equal("Jordan Peck", result.Approval!.DisplayNameSnapshot);
+        Assert.Null(result.Approval.UserId);
+        Assert.Equal(PlantWorkflow.CraftParticipantRole, result.Approval.JobTitleSnapshot);
+        Assert.Equal(nameof(SignOffConfirmationMethod.IN_PERSON_SIGNATURE), result.Approval.ConfirmationMethod);
+        Assert.Equal(DirectorySeed.Bobby, result.Signature!.FacilitatingUserId);
+        Assert.Null(result.Signature.SignerUserId);
     }
 
     [Fact]

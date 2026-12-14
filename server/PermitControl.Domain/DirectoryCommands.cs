@@ -26,7 +26,9 @@ public sealed record CommandResult(
     Permit? Copied = null,
     IReadOnlyList<PermitHazard>? CopiedHazards = null,
     IReadOnlyList<PermitControlRecord>? CopiedControls = null,
-    IReadOnlyList<PermitPpe>? CopiedPpe = null);
+    IReadOnlyList<PermitPpe>? CopiedPpe = null,
+    PermitSignature? Signature = null,
+    PermitSignatureArtifact? SignatureArtifact = null);
 
 public static class PinCommands
 {
@@ -431,7 +433,8 @@ public static class LifecycleCommands
         SignOffConfirmationMethod? confirmationMethod = null,
         Guid? sessionId = null,
         string? displayNameOverride = null,
-        string? jobTitleOverride = null)
+        string? jobTitleOverride = null,
+        bool attributeToActor = true)
     {
         var method = confirmationMethod?.ToString();
         var approval = new PermitApproval
@@ -439,17 +442,17 @@ public static class LifecycleCommands
             Id = Guid.NewGuid(),
             PermitId = permit.Id,
             RoleName = actingRole,
-            UserId = actor.Id,
+            UserId = attributeToActor ? actor.Id : null,
             Decision = decision,
             DecidedAt = now,
             PermitRevision = permit.CurrentRevision,
-            PermitUserCodeSnapshot = actor.PermitUserCode,
+            PermitUserCodeSnapshot = attributeToActor ? actor.PermitUserCode : null,
             DisplayNameSnapshot = displayNameOverride ?? actor.DisplayName,
             JobTitleSnapshot = jobTitleOverride ?? actor.JobTitle,
             ActingRole = actingRole,
-            WindowsUsernameSnapshot = actor.WindowsUsername,
+            WindowsUsernameSnapshot = attributeToActor ? actor.WindowsUsername : null,
             ConfirmationMethod = method,
-            SessionId = sessionId,
+            SessionId = attributeToActor ? sessionId : null,
         };
         var ev = new PermitEvent
         {

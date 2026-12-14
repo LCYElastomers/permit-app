@@ -1,6 +1,7 @@
 import type { PermitDraft } from "../types";
 import { classificationsFromActivities, unionModulesForDraft } from "./workActivities";
 import { compatibilityPermitType } from "./permitClassification";
+import { rememberCatalogLabels } from "./catalogLabels";
 import {
   ADDITIONAL_PPE,
   FIRE_EXTINGUISHER_TYPES,
@@ -240,7 +241,12 @@ let cachedMaterials: CatalogItem[] = DEFAULT_MATERIALS;
 let cachedDepartments: CatalogItem[] = DEFAULT_DEPARTMENTS;
 let cachedExtinguishers: CatalogItem[] = DEFAULT_FIRE_EXTINGUISHERS;
 let cachedHazards: CatalogItem[] = [];
+let cachedControls: CatalogItem[] = [];
+let cachedActivities: CatalogItem[] = [];
 let cachedPlatforms: CatalogItem[] = DEFAULT_WORK_PLATFORMS;
+let configurationReady = false;
+let publishedVersion = 0;
+let publishedAt: string | null = null;
 
 export function getFormPack(): PublishedFormPack {
   return cachedPack;
@@ -254,7 +260,53 @@ export function getMaterialsCatalog(): CatalogItem[] {
   return cachedMaterials;
 }
 
+export function isPublishedConfiguration(): boolean {
+  return configurationReady;
+}
+
+export function publishedConfigurationLabel(): string {
+  if (!configurationReady) return "Not published";
+  return `Version ${publishedVersion}${publishedAt ? ` · ${publishedAt}` : ""}`;
+}
+
+function selectable(items: CatalogItem[]): CatalogItem[] {
+  if (!configurationReady) return [];
+  return items
+    .filter((item) => item.enabled && !item.isPlaceholder)
+    .sort((left, right) => left.displayOrder - right.displayOrder || left.name.localeCompare(right.name));
+}
+
+export function selectableHazards(): CatalogItem[] {
+  return selectable(cachedHazards);
+}
+
+export function selectableControls(): CatalogItem[] {
+  return selectable(cachedControls);
+}
+
+export function selectableWorkActivities(): CatalogItem[] {
+  return selectable(cachedActivities);
+}
+
+export function selectablePpe(): CatalogItem[] {
+  return selectable(cachedPpe);
+}
+
+export function selectableFireExtinguishers(): CatalogItem[] {
+  return selectable(cachedExtinguishers);
+}
+
+export function selectableWorkPlatforms(): CatalogItem[] {
+  return selectable(cachedPlatforms);
+}
+
+/** An unapproved, disabled, or placeholder choice does not satisfy production readiness. */
+export function approvedCatalogSelection(item: CatalogItem | undefined): boolean {
+  return configurationReady && !!item && item.enabled && !item.isPlaceholder;
+}
+
 export function getDepartmentsCatalog(): CatalogItem[] {
+  if (configurationReady) return selectable(cachedDepartments);
   const rows = cachedDepartments.filter((item) => item.enabled && CONFIRMED_DEPARTMENT_CODES.has(item.code));
   return rows.length > 0 ? rows : DEFAULT_DEPARTMENTS;
 }
@@ -299,6 +351,8 @@ export function getWorkPlatformCatalog(): CatalogItem[] {
 
 export function applyPublishedFormCache(payload: {
   configurationVersion: number;
+  configurationReady?: boolean;
+  publishedAt?: string | null;
   fields: PublishedFieldDefinition[];
   rules: PublishedRule[];
   catalogs?: {
@@ -307,22 +361,54 @@ export function applyPublishedFormCache(payload: {
     fireExtinguishers?: CatalogItem[];
     workPlatforms?: CatalogItem[];
     hazards?: CatalogItem[];
+    controls?: CatalogItem[];
+    workActivities?: CatalogItem[];
     ppe?: CatalogItem[];
   };
 }) {
-  if (payload.fields?.length) {
-    cachedPack = {
-      configurationVersion: payload.configurationVersion,
-      fields: payload.fields,
-      rules: payload.rules ?? [],
-    };
-  }
-  if (payload.catalogs?.ppe?.length) cachedPpe = payload.catalogs.ppe;
-  if (payload.catalogs?.materials?.length) cachedMaterials = payload.catalogs.materials;
-  if (payload.catalogs?.departments?.length) cachedDepartments = payload.catalogs.departments;
-  if (payload.catalogs?.fireExtinguishers?.length) cachedExtinguishers = payload.catalogs.fireExtinguishers;
-  if (payload.catalogs?.workPlatforms?.length) cachedPlatforms = payload.catalogs.workPlatforms;
-  if (payload.catalogs?.hazards?.length) cachedHazards = payload.catalogs.hazards;
+  const ready = payload.configurationReady === true && (payload.configurationVersion ?? 0) > 0;
+  if (!ready) return;
+  configurationReady = true;
+  publishedVersion = payload.configurationVersion;
+  publishedAt = payload.publishedAt ?? null;
+  const fields = payload.fields ?? [];
+  const rules = payload.rules ?? [];
+  cachedPack = fields.length > 0 || rules.length > 0
+    ? { configurationVersion: payload.configurationVersion, fields, rules }
+    : { ...cachedPack, configurationVersion: payload.configurationVersion };
+  const catalogs = payload.catalogs ?? {};
+  cachedPpe = catalogs.ppe ?? [];
+  cachedMaterials = catalogs.materials ?? [];
+  cachedDepartments = catalogs.departments ?? [];
+  cachedExtinguishers = catalogs.fireExtinguishers ?? [];
+  cachedPlatforms = catalogs.workPlatforms ?? [];
+  cachedHazards = catalogs.hazards ?? [];
+  cachedControls = catalogs.controls ?? [];
+  cachedActivities = catalogs.workActivities ?? [];
+  rememberCatalogLabels([
+    ...cachedPpe,
+    ...cachedDepartments,
+    ...cachedExtinguishers,
+    ...cachedPlatforms,
+    ...cachedHazards,
+    ...cachedControls,
+    ...cachedActivities,
+  ]);
+}
+
+export function resetCatalogAuthorityForTests(): void {
+  configurationReady = false;
+  publishedVersion = 0;
+  publishedAt = null;
+  cachedPack = DEFAULT_FORM_PACK;
+  cachedPpe = [...DEFAULT_PLANT_STANDARD_PPE, ...DEFAULT_ADDITIONAL_PPE];
+  cachedMaterials = DEFAULT_MATERIALS;
+  cachedDepartments = DEFAULT_DEPARTMENTS;
+  cachedExtinguishers = DEFAULT_FIRE_EXTINGUISHERS;
+  cachedHazards = [];
+  cachedControls = [];
+  cachedActivities = [];
+  cachedPlatforms = DEFAULT_WORK_PLATFORMS;
 }
 
 function answerMatches(answers: Record<string, string>, expected: string): boolean {

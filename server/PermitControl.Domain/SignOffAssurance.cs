@@ -12,6 +12,12 @@ public enum SignOffConfirmationMethod
     /// Authenticated session user explicitly confirmed the decision without a PIN prompt.
     /// </summary>
     EXPLICIT_SESSION_CONFIRMATION,
+
+    /// <summary>
+    /// In-person stroke captured for a person who is not the facilitating session user.
+    /// The signer user id stays empty. The facilitating user is recorded separately.
+    /// </summary>
+    IN_PERSON_SIGNATURE,
 }
 
 /// <summary>
@@ -22,7 +28,9 @@ public sealed record SignOffConfirmation(
     SignOffConfirmationMethod Method,
     Guid? SessionId,
     bool RequirePinPolicy,
-    bool PinInfrastructureAvailable = true);
+    bool PinInfrastructureAvailable = true,
+    string? SignatureStrokes = null,
+    Guid? ClaimedSignerUserId = null);
 
 /// <summary>
 /// Accountable sign-off attributes that must be recorded for every decision.
@@ -90,6 +98,7 @@ public static class SignOffAssurance
         bool requirePinPolicy,
         bool pinInfrastructureAvailable)
     {
+        if (method == SignOffConfirmationMethod.IN_PERSON_SIGNATURE) return true;
         if (method == SignOffConfirmationMethod.PIN) return pinInfrastructureAvailable;
         if (requirePinPolicy) return false;
         return method == SignOffConfirmationMethod.EXPLICIT_SESSION_CONFIRMATION;

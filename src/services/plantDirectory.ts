@@ -311,6 +311,46 @@ export async function assignEquipmentOwner(token: string, id: string, assigneeId
   });
 }
 
+export async function acknowledgeShiftSupervisor(
+  token: string,
+  id: string,
+  revision: number,
+  options: { pin?: string | null; confirmationMethod?: string | null; claimedSignerUserId?: string | null } = {},
+) {
+  await apiRequest<unknown>(`/api/v1/permits/${id}/shift-supervisor/acknowledge`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({
+      pin: options.pin ?? null,
+      confirmationMethod: options.confirmationMethod ?? null,
+      claimedSignerUserId: options.claimedSignerUserId ?? null,
+      revision,
+      deviceId: null,
+    }),
+  });
+}
+
+export async function recordManualSignOff(
+  token: string,
+  id: string,
+  revision: number,
+  role: string,
+  signatureStrokes: string,
+  claimedSignerUserId?: string | null,
+) {
+  await apiRequest<unknown>(`/api/v1/permits/${id}/sign-off`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({
+      role,
+      signatureStrokes,
+      claimedSignerUserId: claimedSignerUserId ?? null,
+      revision,
+      deviceId: null,
+    }),
+  });
+}
+
 export async function acknowledgeEquipment(
   token: string,
   id: string,
@@ -469,6 +509,21 @@ export function pinMessage(error: unknown): string {
       return "A required qualification is still missing.";
     case "capability-required":
       return "Your Permit Control roles do not allow this action.";
+    case "classification-activity-protected":
+      return "This work activity drives permit classification. Disable it only through a reviewed configuration change that keeps the required modules available.";
+    case "catalog-duplicate-code":
+      return "That catalog already contains this code.";
+    case "rule-catalog-missing":
+      return "A rule references a catalog code that is not in the published catalogs.";
+    case "rule-catalog-disabled":
+      return "A required rule references a disabled or placeholder catalog value.";
+    case "rule-cycle":
+      return "These rules depend on each other in a circle.";
+    case "rule-module-missing":
+      return "A rule requires a module that is not available.";
+    case "rule-field-missing":
+    case "rule-target-disabled":
+      return "A rule targets a field that is missing or disabled.";
     case "permit-incomplete":
     case "permit-not-ready":
       return "The permit is missing required preparation.";

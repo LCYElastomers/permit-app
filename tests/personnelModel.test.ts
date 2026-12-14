@@ -64,6 +64,8 @@ describe("personnel model foundation", () => {
     expect(screen).toContain('label="Shift supervisor"');
     expect(screen).toContain("shiftSupervisorPickerOptions()");
     expect(screen).toContain("Enter craft / permit receiver name");
-    expect(screen).toContain("RECORD ACKNOWLEDGEMENT");
+    expect(screen).toContain("PERMIT SIGN-OFFS");
+    expect(screen).toContain("SIGN OFF");
+    expect(screen).not.toContain("RECORD ACKNOWLEDGEMENT");
   });
 });

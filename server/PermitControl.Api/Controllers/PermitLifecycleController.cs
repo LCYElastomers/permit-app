@@ -94,6 +94,14 @@ public sealed class PermitLifecycleController(IDatabaseAvailability database, IP
     public Task<ActionResult> Accept(Guid id, [FromBody] LifecycleConfirmRequest request, CancellationToken cancellationToken) =>
         Act(() => directory.AcceptAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, request.ConfirmationMethod, cancellationToken));
 
+    [HttpPost("{id:guid}/shift-supervisor/acknowledge")]
+    public Task<ActionResult> AcknowledgeShiftSupervisor(Guid id, [FromBody] LifecycleConfirmRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.AcknowledgeShiftSupervisorAsync(Token(), id, request.Pin, request.Revision, request.DeviceId, request.ConfirmationMethod, request.ClaimedSignerUserId, cancellationToken));
+
+    [HttpPost("{id:guid}/sign-off")]
+    public Task<ActionResult> RecordManualSignOff(Guid id, [FromBody] ManualSignOffRequest request, CancellationToken cancellationToken) =>
+        Act(() => directory.RecordManualSignOffAsync(Token(), id, request.Role, request.Revision, request.DeviceId, request.SignatureStrokes, request.ClaimedSignerUserId, cancellationToken));
+
     [HttpPost("{id:guid}/return-for-correction")]
     public Task<ActionResult> ReturnForCorrection(Guid id, [FromBody] RevisionRequest request, CancellationToken cancellationToken) =>
         Act(() => directory.ReturnForCorrectionAsync(Token(), id, request.Revision, request.DeviceId, cancellationToken));
@@ -165,7 +173,8 @@ public sealed class PermitLifecycleController(IDatabaseAvailability database, IP
 public sealed record LifecycleRequest(Guid? DeviceId);
 public sealed record RevisionRequest(int Revision, Guid? DeviceId);
 public sealed record PinLifecycleRequest(string Pin, int Revision, Guid? DeviceId);
-public sealed record LifecycleConfirmRequest(int Revision, Guid? DeviceId, string? Pin = null, string? ConfirmationMethod = null);
+public sealed record LifecycleConfirmRequest(int Revision, Guid? DeviceId, string? Pin = null, string? ConfirmationMethod = null, string? SignatureStrokes = null, Guid? ClaimedSignerUserId = null);
+public sealed record ManualSignOffRequest(int Revision, Guid? DeviceId, string Role, string SignatureStrokes, Guid? ClaimedSignerUserId = null);
 public sealed record SpecialtySignOffRequest(string Qualification, int Revision, Guid? DeviceId, string? Pin = null, string? ConfirmationMethod = null);
 public sealed record ActivateRequest(string Pin, int Revision, string? ActingRole, Guid? DeviceId);
 public sealed record WithdrawAuthorizationRequest(string Pin, int Revision, string? Reason, string? Comments, Guid? DeviceId);

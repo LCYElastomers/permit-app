@@ -53,7 +53,7 @@ export function Shell() {
   const stageRef = useRef<HTMLElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [newVisit, setNewVisit] = useState(0);
-  const showAdmin = canPerform(identity.user, "ADMIN");
+  const showAdmin = canPerform(identity.user, "ADMIN") || canPerform(identity.user, "SAFETY");
 
   useEffect(() => {
     const node = stageRef.current;

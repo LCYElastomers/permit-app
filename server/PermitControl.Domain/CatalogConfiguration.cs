@@ -179,6 +179,24 @@ public sealed class PermitRule
     public bool Enabled { get; set; } = true;
 }
 
+/// <summary>
+/// Immutable catalog rows copied at publication. Draft catalog edits stay on the
+/// live definition tables until a publication writes the next version.
+/// </summary>
+public sealed class PublishedCatalogItem
+{
+    public Guid Id { get; set; }
+    public int ConfigurationVersion { get; set; }
+    public string Catalog { get; set; } = "";
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public string? Classification { get; set; }
+    public bool Enabled { get; set; } = true;
+    public int DisplayOrder { get; set; }
+    public bool IsPlaceholder { get; set; }
+}
+
 public sealed class ConfigurationAudit
 {
     public Guid Id { get; set; }
@@ -206,14 +224,39 @@ public static class CatalogRules
 
     public static readonly string[] TemplateItemKinds = ["HAZARD", "CONTROL", "PPE", "MODULE"];
 
+    public static readonly string[] SafetyCatalogs =
+    [
+        "work-types", "hazards", "controls", "ppe", "fire-extinguishers", "work-platforms", "departments",
+    ];
+
     public static string? Access(IReadOnlyCollection<string> roles) =>
         PermitCapabilities.Has(roles, nameof(AppRole.ADMIN)) ? null : "capability-required";
+
+    /// <summary>
+    /// Safety catalog maintenance is available to Safety and Admin.
+    /// User, system, and other administration stays with Admin.
+    /// </summary>
+    public static string? CatalogAccess(IReadOnlyCollection<string> roles, string catalog)
+    {
+        if (SafetyCatalogs.Contains(catalog, StringComparer.OrdinalIgnoreCase)
+            && (PermitCapabilities.Has(roles, nameof(AppRole.ADMIN)) || PermitCapabilities.Has(roles, nameof(AppRole.SAFETY))))
+        {
+            return null;
+        }
+
+        return Access(roles);
+    }
+
+    public static string? PublishAccess(IReadOnlyCollection<string> roles) =>
+        PermitCapabilities.Has(roles, nameof(AppRole.ADMIN)) || PermitCapabilities.Has(roles, nameof(AppRole.SAFETY))
+            ? null
+            : "capability-required";
 
     public static string? Code(string? value)
     {
         var code = value?.Trim().ToUpperInvariant() ?? "";
         if (code.Length is < 2 or > 40) return "code-invalid";
-        if (code.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('_' or '-'))) return "code-invalid";
+        if (code.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('_' or '-' or ' ' or '/'))) return "code-invalid";
         return ContainsExecutable(code) ? "executable-content-rejected" : null;
     }
 

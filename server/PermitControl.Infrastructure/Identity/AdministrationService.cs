@@ -11,7 +11,7 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
 
     public async Task<IReadOnlyList<CatalogItemView>> ListAsync(string? token, string catalog, CancellationToken cancellationToken)
     {
-        await RequireAsync(token, cancellationToken);
+        await RequireAsync(token, cancellationToken, catalog);
         return catalog switch
         {
             "areas" => await database.Areas.AsNoTracking()
@@ -28,6 +28,7 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
             "ppe" => await database.PpeDefinitions.AsNoTracking().OrderBy(item => item.DisplayOrder).Select(item => new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, item.Classification.ToString())).ToListAsync(cancellationToken),
             "fire-extinguishers" => await database.FireExtinguisherDefinitions.AsNoTracking().OrderBy(item => item.DisplayOrder).Select(item => new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, null)).ToListAsync(cancellationToken),
             "work-platforms" => await database.WorkPlatformDefinitions.AsNoTracking().OrderBy(item => item.DisplayOrder).Select(item => new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, null)).ToListAsync(cancellationToken),
+            "departments" => await database.DepartmentDefinitions.AsNoTracking().OrderBy(item => item.DisplayOrder).Select(item => new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, null)).ToListAsync(cancellationToken),
             "templates" => await database.PermitTemplates.AsNoTracking().OrderBy(item => item.Name).Select(item => new CatalogItemView(item.Id, item.PermitType, item.Name, item.Description, item.Enabled, item.Version, item.DefaultAreaId.ToString())).ToListAsync(cancellationToken),
             _ => throw new DirectoryRejected("catalog-invalid"),
         };
@@ -35,7 +36,7 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
 
     public async Task<(string? Error, CatalogItemView? Item)> SaveAsync(string? token, string catalog, CatalogEdit edit, CancellationToken cancellationToken)
     {
-        var actor = await RequireAsync(token, cancellationToken);
+        var actor = await RequireAsync(token, cancellationToken, catalog);
         if (CatalogRules.Label(edit.Name) is { } labelError) return (labelError, null);
         if (CatalogRules.ContainsExecutable(edit.Detail) || CatalogRules.ContainsExecutable(edit.ParentId)) return ("executable-content-rejected", null);
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
@@ -51,6 +52,7 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
             "ppe" => await SaveCodedAsync(edit, now, "ppe", cancellationToken),
             "fire-extinguishers" => await SaveExtinguisherOrPlatformAsync(edit, now, "fire-extinguisher", cancellationToken),
             "work-platforms" => await SaveExtinguisherOrPlatformAsync(edit, now, "work-platform", cancellationToken),
+            "departments" => await SaveDepartmentAsync(edit, now, cancellationToken),
             "templates" => await SaveTemplateAsync(edit, now, cancellationToken),
             _ => ("catalog-invalid", null),
         };
@@ -150,14 +152,45 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
 
     public async Task<string?> PublishAsync(string? token, string pin, Guid? deviceId, CancellationToken cancellationToken)
     {
-        var actor = await RequireAsync(token, cancellationToken);
+        var actor = await RequireAsync(token, cancellationToken, publishing: true);
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
         var pinError = await ConfirmPinAsync(actor, pin, deviceId, cancellationToken);
         if (pinError is not null) return pinError;
         var publication = await PublicationAsync(cancellationToken);
-        var next = await database.PermitFieldDefinitions.Select(item => (int?)item.ConfigurationVersion).MaxAsync(cancellationToken) ?? publication.PublishedVersion;
-        var ruleVersion = await database.PermitRules.Select(item => (int?)item.ConfigurationVersion).MaxAsync(cancellationToken) ?? publication.PublishedVersion;
-        publication.PublishedVersion = Math.Max(next, ruleVersion);
+        var fieldVersion = await database.PermitFieldDefinitions.Select(item => (int?)item.ConfigurationVersion).MaxAsync(cancellationToken) ?? 0;
+        var ruleVersion = await database.PermitRules.Select(item => (int?)item.ConfigurationVersion).MaxAsync(cancellationToken) ?? 0;
+        var draft = Math.Max(fieldVersion, ruleVersion);
+        var next = draft > publication.PublishedVersion ? draft : publication.PublishedVersion + 1;
+        await CopyFieldsForwardAsync(fieldVersion, next, cancellationToken);
+        await CopyRulesForwardAsync(ruleVersion, next, cancellationToken);
+        await database.SaveChangesAsync(cancellationToken);
+        var snapshot = await BuildCatalogSnapshotAsync(cancellationToken);
+        var fields = await database.PermitFieldDefinitions.AsNoTracking()
+            .Where(item => item.ConfigurationVersion == next)
+            .Select(item => new FieldSnapshot(item.Code, item.Enabled))
+            .ToListAsync(cancellationToken);
+        var rules = await database.PermitRules.AsNoTracking()
+            .Where(item => item.ConfigurationVersion == next)
+            .Select(item => new RuleSnapshot(item.ConditionCode, item.ConditionValue, item.Action, item.ActionTarget, item.Enabled))
+            .ToListAsync(cancellationToken);
+        if (CatalogPublicationRules.Validate(snapshot, rules, fields) is { } invalid) return invalid;
+        foreach (var row in snapshot)
+        {
+            database.PublishedCatalogItems.Add(new PublishedCatalogItem
+            {
+                Id = Guid.NewGuid(),
+                ConfigurationVersion = next,
+                Catalog = row.Catalog,
+                Code = row.Code,
+                Name = row.Name,
+                Description = row.Description,
+                Classification = row.Classification,
+                Enabled = row.Enabled,
+                IsPlaceholder = row.IsPlaceholder,
+                DisplayOrder = row.DisplayOrder,
+            });
+        }
+        publication.PublishedVersion = next;
         publication.PublishedAt = Now();
         publication.PublishedByUserId = actor.User.Id;
         Audit(actor.User.Id, null, "form-configuration", "FORM_CONFIGURATION_PUBLISHED", $"version {publication.PublishedVersion}", deviceId, publication.PublishedAt.Value);
@@ -205,7 +238,7 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
 
     public async Task<int> PublishedVersionAsync(string? token, CancellationToken cancellationToken)
     {
-        await RequireAsync(token, cancellationToken);
+        await RequireAsync(token, cancellationToken, publishing: true);
         return await PublishedAsync(cancellationToken);
     }
 
@@ -293,6 +326,7 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
         if (edit.Id is Guid id)
         {
             var item = await database.WorkTypes.FirstOrDefaultAsync(row => row.Id == id, cancellationToken) ?? throw new DirectoryRejected("not-found");
+            if (!edit.Enabled && WorkActivityMapping.IsProtectedActivity(item.Code)) return ("classification-activity-protected", null);
             item.Name = edit.Name.Trim();
             item.Description = edit.Detail?.Trim();
             item.Enabled = edit.Enabled;
@@ -302,6 +336,7 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
         }
 
         if (await database.WorkTypes.AnyAsync(row => row.Code == code, cancellationToken)) return ("code-invalid", null);
+        if (!edit.Enabled && WorkActivityMapping.IsProtectedActivity(code)) return ("classification-activity-protected", null);
         var created = new WorkType { Id = Guid.NewGuid(), Code = code, Name = edit.Name.Trim(), Description = edit.Detail?.Trim(), Enabled = edit.Enabled, DisplayOrder = edit.DisplayOrder, CreatedAt = now };
         database.WorkTypes.Add(created);
         return (null, new CatalogItemView(created.Id, created.Code, created.Name, created.Description, created.Enabled, created.DisplayOrder, null));
@@ -317,11 +352,13 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
             item.ApplicablePermitTypes = edit.ParentId;
             item.Enabled = edit.Enabled;
             item.DisplayOrder = edit.DisplayOrder;
+            item.IsPlaceholder = false;
             item.UpdatedAt = now;
             return (null, new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, item.ApplicablePermitTypes));
         }
 
-        var created = new HazardDefinition { Id = Guid.NewGuid(), Code = code, Name = edit.Name.Trim(), Description = edit.Detail?.Trim(), ApplicablePermitTypes = edit.ParentId, Enabled = edit.Enabled, DisplayOrder = edit.DisplayOrder, CreatedAt = now };
+        if (await database.HazardDefinitions.AnyAsync(row => row.Code == code, cancellationToken)) return ("code-invalid", null);
+        var created = new HazardDefinition { Id = Guid.NewGuid(), Code = code, Name = edit.Name.Trim(), Description = edit.Detail?.Trim(), ApplicablePermitTypes = edit.ParentId, Enabled = edit.Enabled, DisplayOrder = edit.DisplayOrder, IsPlaceholder = false, CreatedAt = now };
         database.HazardDefinitions.Add(created);
         return (null, new CatalogItemView(created.Id, created.Code, created.Name, created.Description, created.Enabled, created.DisplayOrder, created.ApplicablePermitTypes));
     }
@@ -337,10 +374,13 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
             item.ApplicablePermitTypes = created.ApplicablePermitTypes;
             item.Enabled = created.Enabled;
             item.DisplayOrder = created.DisplayOrder;
+            item.IsPlaceholder = false;
             item.UpdatedAt = now;
             return (null, new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, item.ApplicablePermitTypes));
         }
 
+        if (await database.ControlDefinitions.AnyAsync(row => row.Code == code, cancellationToken)) return ("code-invalid", null);
+        created.IsPlaceholder = false;
         database.ControlDefinitions.Add(created);
         return (null, new CatalogItemView(created.Id, created.Code, created.Name, created.Description, created.Enabled, created.DisplayOrder, created.ApplicablePermitTypes));
     }
@@ -480,6 +520,7 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
         "ppe" => $"PPE_{verb}",
         "fire-extinguishers" => $"FIRE_EXTINGUISHER_{verb}",
         "work-platforms" => $"WORK_PLATFORM_{verb}",
+        "departments" => $"DEPARTMENT_{verb}",
         _ => verb,
     };
 
@@ -496,7 +537,112 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
             DeviceId = deviceId,
         });
 
-    private async Task<Actor> RequireAsync(string? token, CancellationToken cancellationToken)
+    private async Task CopyFieldsForwardAsync(int fromVersion, int toVersion, CancellationToken cancellationToken)
+    {
+        if (fromVersion <= 0 || fromVersion == toVersion) return;
+        if (await database.PermitFieldDefinitions.AnyAsync(item => item.ConfigurationVersion == toVersion, cancellationToken)) return;
+        var fields = await database.PermitFieldDefinitions.Where(item => item.ConfigurationVersion == fromVersion).ToListAsync(cancellationToken);
+        var ids = fields.Select(item => item.Id).ToArray();
+        var choices = await database.PermitFieldChoices.Where(item => ids.Contains(item.FieldDefinitionId)).ToListAsync(cancellationToken);
+        foreach (var field in fields)
+        {
+            var copy = new PermitFieldDefinition
+            {
+                Id = Guid.NewGuid(),
+                PermitType = field.PermitType,
+                ModuleKind = field.ModuleKind,
+                Code = field.Code,
+                Label = field.Label,
+                HelpText = field.HelpText,
+                FieldType = field.FieldType,
+                Required = field.Required,
+                DisplayOrder = field.DisplayOrder,
+                Enabled = field.Enabled,
+                IsPlaceholder = field.IsPlaceholder,
+                ConfigurationVersion = toVersion,
+            };
+            database.PermitFieldDefinitions.Add(copy);
+            foreach (var choice in choices.Where(item => item.FieldDefinitionId == field.Id))
+            {
+                database.PermitFieldChoices.Add(new PermitFieldChoice
+                {
+                    Id = Guid.NewGuid(),
+                    FieldDefinitionId = copy.Id,
+                    Code = choice.Code,
+                    Label = choice.Label,
+                    Description = choice.Description,
+                    DisplayOrder = choice.DisplayOrder,
+                    Enabled = choice.Enabled,
+                    IsPlaceholder = choice.IsPlaceholder,
+                });
+            }
+        }
+    }
+
+    private async Task CopyRulesForwardAsync(int fromVersion, int toVersion, CancellationToken cancellationToken)
+    {
+        if (fromVersion <= 0 || fromVersion == toVersion) return;
+        if (await database.PermitRules.AnyAsync(item => item.ConfigurationVersion == toVersion, cancellationToken)) return;
+        var rules = await database.PermitRules.Where(item => item.ConfigurationVersion == fromVersion).ToListAsync(cancellationToken);
+        foreach (var rule in rules)
+        {
+            database.PermitRules.Add(new PermitRule
+            {
+                Id = Guid.NewGuid(),
+                ConfigurationVersion = toVersion,
+                ConditionCode = rule.ConditionCode,
+                ConditionValue = rule.ConditionValue,
+                Action = rule.Action,
+                ActionTarget = rule.ActionTarget,
+                Enabled = rule.Enabled,
+            });
+        }
+    }
+
+    private async Task<IReadOnlyList<CatalogSnapshotRow>> BuildCatalogSnapshotAsync(CancellationToken cancellationToken)
+    {
+        var hazards = await database.HazardDefinitions.AsNoTracking().ToListAsync(cancellationToken);
+        var controls = await database.ControlDefinitions.AsNoTracking().ToListAsync(cancellationToken);
+        var ppe = await database.PpeDefinitions.AsNoTracking().ToListAsync(cancellationToken);
+        var extinguishers = await database.FireExtinguisherDefinitions.AsNoTracking().ToListAsync(cancellationToken);
+        var platforms = await database.WorkPlatformDefinitions.AsNoTracking().ToListAsync(cancellationToken);
+        var departments = await database.DepartmentDefinitions.AsNoTracking().ToListAsync(cancellationToken);
+        var activities = await database.WorkTypes.AsNoTracking().ToListAsync(cancellationToken);
+        return
+        [
+            .. hazards.Select(item => new CatalogSnapshotRow(CatalogPublicationRules.Hazards, item.Code, item.Name, item.Enabled, item.IsPlaceholder, item.DisplayOrder, CatalogPublicationRules.Hazards, item.Description)),
+            .. controls.Select(item => new CatalogSnapshotRow(CatalogPublicationRules.Controls, item.Code, item.Name, item.Enabled, item.IsPlaceholder, item.DisplayOrder, CatalogPublicationRules.Controls, item.Description)),
+            .. ppe.Select(item => new CatalogSnapshotRow(CatalogPublicationRules.Ppe, item.Code, item.Name, item.Enabled, item.IsPlaceholder, item.DisplayOrder, item.Classification.ToString(), item.Description)),
+            .. extinguishers.Select(item => new CatalogSnapshotRow(CatalogPublicationRules.FireExtinguishers, item.Code, item.Name, item.Enabled, item.IsPlaceholder, item.DisplayOrder, CatalogPublicationRules.FireExtinguishers, item.Description)),
+            .. platforms.Select(item => new CatalogSnapshotRow(CatalogPublicationRules.WorkPlatforms, item.Code, item.Name, item.Enabled, item.IsPlaceholder, item.DisplayOrder, CatalogPublicationRules.WorkPlatforms, item.Description)),
+            .. departments.Select(item => new CatalogSnapshotRow(CatalogPublicationRules.Departments, item.Code, item.Name, item.Enabled, item.IsPlaceholder, item.DisplayOrder, CatalogPublicationRules.Departments, item.Description)),
+            .. activities.Select(item => new CatalogSnapshotRow(CatalogPublicationRules.WorkActivities, item.Code, item.Name, item.Enabled, false, item.DisplayOrder, CatalogPublicationRules.WorkActivities, item.Description)),
+        ];
+    }
+
+    private async Task<(string? Error, CatalogItemView? Item)> SaveDepartmentAsync(CatalogEdit edit, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (CatalogRules.Code(edit.Code) is { } codeError) return (codeError, null);
+        var code = edit.Code.Trim().ToUpperInvariant();
+        if (edit.Id is Guid id)
+        {
+            var item = await database.DepartmentDefinitions.FirstOrDefaultAsync(row => row.Id == id, cancellationToken) ?? throw new DirectoryRejected("not-found");
+            item.Name = edit.Name.Trim();
+            item.Description = edit.Detail?.Trim();
+            item.Enabled = edit.Enabled;
+            item.DisplayOrder = edit.DisplayOrder;
+            item.IsPlaceholder = false;
+            item.UpdatedAt = now;
+            return (null, new CatalogItemView(item.Id, item.Code, item.Name, item.Description, item.Enabled, item.DisplayOrder, null));
+        }
+
+        if (await database.DepartmentDefinitions.AnyAsync(row => row.Code == code, cancellationToken)) return ("code-invalid", null);
+        var created = new DepartmentDefinition { Id = Guid.NewGuid(), Code = code, Name = edit.Name.Trim(), Description = edit.Detail?.Trim(), Enabled = edit.Enabled, DisplayOrder = edit.DisplayOrder, IsPlaceholder = false, CreatedAt = now };
+        database.DepartmentDefinitions.Add(created);
+        return (null, new CatalogItemView(created.Id, created.Code, created.Name, created.Description, created.Enabled, created.DisplayOrder, null));
+    }
+
+    private async Task<Actor> RequireAsync(string? token, CancellationToken cancellationToken, string? catalog = null, bool publishing = false)
     {
         if (string.IsNullOrWhiteSpace(token)) throw new DirectoryRejected("session-required");
         var hash = SessionTokens.Hash(token.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? token[7..].Trim() : token.Trim());
@@ -506,7 +652,10 @@ public sealed class AdministrationService(PermitDbContext database) : IPlantAdmi
         var user = await database.Users.FirstOrDefaultAsync(item => item.Id == session.UserId && item.Enabled, cancellationToken);
         if (user is null) throw new DirectoryRejected("session-required");
         var roles = await database.UserRoles.Where(item => item.UserId == user.Id).Join(database.Roles, membership => membership.RoleId, role => role.Id, (_, role) => role.Name).ToListAsync(cancellationToken);
-        if (CatalogRules.Access(roles) is not null) throw new DirectoryRejected("capability-required");
+        var denied = publishing
+            ? CatalogRules.PublishAccess(roles)
+            : catalog is null ? CatalogRules.Access(roles) : CatalogRules.CatalogAccess(roles, catalog);
+        if (denied is not null) throw new DirectoryRejected(denied);
         var credential = await database.UserCredentials.FirstAsync(item => item.UserId == user.Id, cancellationToken);
         return new Actor(user, credential);
     }

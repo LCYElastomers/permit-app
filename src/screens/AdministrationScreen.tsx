@@ -18,6 +18,7 @@ import { useDevice } from "../services/device";
 import { useIdentity } from "../services/identity";
 import { administrationReturn } from "../services/navigationContext";
 import { isConfirmedArea } from "../services/plantAreas";
+import { publishedConfigurationLabel } from "../services/conditionalForm";
 import { canPerform, listPlantUsers, pinMessage, readSessionToken } from "../services/plantDirectory";
 import { PinInput } from "../components/PinInput";
 import { safeDiagnostic } from "../services/lifecyclePrompt";
@@ -67,11 +68,12 @@ import {
   type FormSectionId,
 } from "../services/adminPresentation";
 
-type Section = "home" | "users" | "roles" | "qualifications" | "areas" | "equipment" | "contractors" | "work-types" | "templates" | "hazards" | "controls" | "ppe" | "fire-extinguishers" | "work-platforms" | "types" | "forms" | "rules" | "system";
+type Section = "home" | "users" | "roles" | "qualifications" | "areas" | "equipment" | "contractors" | "work-types" | "templates" | "hazards" | "controls" | "ppe" | "fire-extinguishers" | "work-platforms" | "departments" | "types" | "forms" | "rules" | "system";
 type SystemFocus = "link" | "api" | "database" | "sync" | "diagnostics";
 type Notice = { title: string; body: string } | null;
 
-const CATALOGS = new Set(["areas", "equipment", "contractors", "work-types", "templates", "hazards", "controls", "ppe", "fire-extinguishers", "work-platforms"]);
+const CATALOGS = new Set(["areas", "equipment", "contractors", "work-types", "templates", "hazards", "controls", "ppe", "fire-extinguishers", "work-platforms", "departments"]);
+const SAFETY_CATALOGS = new Set(["work-types", "hazards", "controls", "ppe", "fire-extinguishers", "work-platforms", "departments"]);
 const QUALIFICATIONS = ["GAS_TESTER", "FIRE_WATCH", "ATTENDANT", "AUTHORIZED_ENTRANT", "COMPETENT_PERSON", "QUALIFIED_ELECTRICAL_WORKER", "SAFETY_WATCH"];
 const MODULES = ["CORE", "JSA", "PROCEDURE", "HAZARD_ASSESSMENT", "PPE", "LOTO_ISOLATION", "ATMOSPHERIC_MONITORING", "HOT_WORK", "FIRE_WATCH", "CONFINED_SPACE", "RESCUE", "EXCAVATION", "OPENING_BLINDING", "LIVE_ELECTRICAL", "WORKING_AT_HEIGHT"];
 
@@ -79,13 +81,14 @@ const CATALOG_COPY: Record<string, { title: string; purpose: string; name: strin
   areas: { title: "Areas", purpose: "Plant areas used to place a permit.", name: "Area name", code: "Area code", detail: "Description" },
   equipment: { title: "Equipment", purpose: "Equipment tags that can be named on a permit.", name: "Equipment name", code: "Equipment tag", detail: "Description" },
   contractors: { title: "Contractors", purpose: "Companies that can appear as the work party.", name: "Company name", code: "Company code", detail: "Description" },
-  "work-types": { title: "Work Types", purpose: "The kinds of work a permit can describe.", name: "Work type", code: "Code", detail: "Description" },
+  "work-types": { title: "Work Activities", purpose: "Selections that drive permit classification. The stable code stays with the activity.", name: "Work activity", code: "Code", detail: "Description" },
   templates: { title: "Templates", purpose: "Starting points for a permit type. The system permit type itself is not renamed.", name: "Template name", code: "Permit type", detail: "Description" },
   hazards: { title: "Hazards", purpose: "Hazard labels that can be selected on a permit.", name: "Hazard", code: "Code", detail: "Description" },
-  controls: { title: "Controls", purpose: "Control labels that can be required on a permit.", name: "Control", code: "Code", detail: "Description" },
-  ppe: { title: "PPE", purpose: "Plant Standard and Additional protective equipment.", name: "PPE item", code: "Code", detail: "Description" },
-  "fire-extinguishers": { title: "Fire Extinguishers", purpose: "Fire extinguisher types for Hot Work controls.", name: "Extinguisher type", code: "Code", detail: "Description" },
-  "work-platforms": { title: "Work Platforms", purpose: "Working at Heights platform choices.", name: "Platform", code: "Code", detail: "Description" },
+  controls: { title: "Controls", purpose: "Selectable controls. A control is mandatory only when an approved rule requires it.", name: "Control", code: "Code", detail: "Description" },
+  ppe: { title: "PPE", purpose: "Plant standard and additional protective equipment. Additional PPE is not mandatory unless a rule requires it.", name: "PPE item", code: "Code", detail: "Description" },
+  "fire-extinguishers": { title: "Fire Extinguishers", purpose: "Extinguisher types used with Hot Work. These are controls, not PPE.", name: "Extinguisher type", code: "Code", detail: "Description" },
+  "work-platforms": { title: "Work Platforms", purpose: "Shown when Working at Heights is selected. Other requires a description.", name: "Platform", code: "Code", detail: "Description" },
+  departments: { title: "Departments", purpose: "LCY departments available when Company Type is LCY.", name: "Department", code: "Code", detail: "Description" },
 };
 
 interface Bundle {
@@ -101,6 +104,7 @@ const EMPTY_BUNDLE: Bundle = { types: [], fields: [], rules: [], version: 0, use
 
 export function AdministrationScreen() {
   const identity = useIdentity();
+  const { link } = useDevice();
   const [section, setSection] = useState<Section>("home");
   const [systemFocus, setSystemFocus] = useState<SystemFocus>("link");
   const [typeCode, setTypeCode] = useState<string | null>(null);
@@ -109,26 +113,33 @@ export function AdministrationScreen() {
   const [editingField, setEditingField] = useState<string | null>(null);
   const [bundle, setBundle] = useState<Bundle>(EMPTY_BUNDLE);
   const [notice, setNotice] = useState<Notice>(null);
+  const [opfCount, setOpfCount] = useState<number | null>(null);
+  const safetyOnly = canPerform(identity.user, "SAFETY") && !canPerform(identity.user, "ADMIN");
   const load = async () => {
     if (!identity.token) return;
     const token = identity.token;
-    const catalogs = [...CATALOGS];
+    const catalogs = safetyOnly ? [...SAFETY_CATALOGS] : [...CATALOGS];
     const settled = await Promise.allSettled([
-      listPermitTypes(token),
-      listFields(token),
-      listRules(token),
       publishedVersion(token),
-      listPlantUsers(token, "", "all"),
+      ...(safetyOnly ? [] : [
+        listPermitTypes(token),
+        listFields(token),
+        listRules(token),
+        listPlantUsers(token, "", "all"),
+      ]),
       ...catalogs.map((catalog) => listCatalog(token, catalog)),
     ]);
     const next = { ...EMPTY_BUNDLE, catalogs: {} as Record<string, CatalogItem[]> };
-    if (settled[0].status === "fulfilled") next.types = settled[0].value;
-    if (settled[1].status === "fulfilled") next.fields = settled[1].value;
-    if (settled[2].status === "fulfilled") next.rules = settled[2].value;
-    if (settled[3].status === "fulfilled") next.version = settled[3].value;
-    if (settled[4].status === "fulfilled") next.users = settled[4].value.length;
+    const catalogOffset = safetyOnly ? 1 : 5;
+    if (settled[0].status === "fulfilled") next.version = settled[0].value as number;
+    if (!safetyOnly) {
+      if (settled[1].status === "fulfilled") next.types = settled[1].value as Bundle["types"];
+      if (settled[2].status === "fulfilled") next.fields = settled[2].value as Bundle["fields"];
+      if (settled[3].status === "fulfilled") next.rules = settled[3].value as Bundle["rules"];
+      if (settled[4].status === "fulfilled") next.users = (settled[4].value as { length: number }).length;
+    }
     catalogs.forEach((catalog, index) => {
-      const result = settled[index + 5];
+      const result = settled[index + catalogOffset];
       next.catalogs[catalog] = result?.status === "fulfilled" ? (result.value as CatalogItem[]) : [];
     });
     setBundle(next);
@@ -140,9 +151,20 @@ export function AdministrationScreen() {
   };
   useEffect(() => {
     void load().catch(() => setNotice({ title: "ADMINISTRATION DATA IS UNAVAILABLE", body: "Permit Control could not read the administration lists. Plant Link does not remove records already stored." }));
-  }, [identity.token]);
+  }, [identity.token, safetyOnly]);
+  useEffect(() => {
+    if (link.link !== "ready" && link.link !== "api-online") return;
+    const controller = new AbortController();
+    void loadEquipmentIntegrationStatus(controller.signal)
+      .then((status) => setOpfCount(status.equipmentCount))
+      .catch(() => setOpfCount(null));
+    return () => controller.abort();
+  }, [link.link]);
+  useEffect(() => {
+    if (safetyOnly && section !== "home" && !SAFETY_CATALOGS.has(section)) setSection("home");
+  }, [safetyOnly, section]);
 
-  if (!canPerform(identity.user, "ADMIN")) {
+  if (!canPerform(identity.user, "ADMIN") && !canPerform(identity.user, "SAFETY")) {
     return (
       <div className="screen">
         <AdminPage>
@@ -183,11 +205,11 @@ export function AdministrationScreen() {
         <AdminHeader title={pageTitle(section, typeCode, formSection, false)} purpose={pagePurpose(section, typeCode, formSection, false)} context={context} backLabel={back?.label} onBack={back ? followBack : undefined} />
         <AdminBreadcrumbs items={crumbs} onSelect={(id) => followCrumb(id, open, setTypeCode, setFormType, setFormSection, setEditingField, setSection)} />
         {notice ? <AdminError title={notice.title} onRetry={() => void load()}>{notice.body}</AdminError> : null}
-        {section === "home" ? <Home bundle={bundle} onOpen={(id) => { if (id === "system") setSystemFocus("link"); open(id); }} onSystem={(focus) => { setSystemFocus(focus); open("system"); }} /> : null}
+        {section === "home" ? <Home bundle={bundle} safetyOnly={safetyOnly} opfCount={opfCount} onOpen={(id) => { if (id === "system") setSystemFocus("link"); open(id); }} onSystem={(focus) => { setSystemFocus(focus); open("system"); }} /> : null}
         {section === "users" || section === "roles" || section === "qualifications" ? (
           <UsersScreen embedded focus={section === "roles" ? "roles" : section === "qualifications" ? "qualifications" : "directory"} />
         ) : null}
-        {CATALOGS.has(section) ? <CatalogPanel catalog={section} token={identity.token} rows={bundle.catalogs[section] ?? []} areas={bundle.catalogs.areas ?? []} onSaved={load} /> : null}
+        {CATALOGS.has(section) ? <CatalogPanel catalog={section} token={identity.token} rows={bundle.catalogs[section] ?? []} areas={bundle.catalogs.areas ?? []} bundle={bundle} opfCount={opfCount} onSaved={load} /> : null}
         {section === "types" && !typeCode ? <PermitTypeList bundle={bundle} onOpen={setTypeCode} onConfigure={(code) => { setFormType(code); open("forms"); }} /> : null}
         {section === "types" && typeCode ? <PermitTypeDetail code={typeCode} bundle={bundle} onConfigure={() => { setFormType(typeCode); setSection("forms"); setTypeCode(null); }} /> : null}
         {section === "forms" ? (
@@ -210,7 +232,7 @@ export function AdministrationScreen() {
   );
 }
 
-function Home({ bundle, onOpen, onSystem }: { bundle: Bundle; onOpen: (section: Section) => void; onSystem: (focus: SystemFocus) => void }) {
+function Home({ bundle, onOpen, onSystem, safetyOnly, opfCount }: { bundle: Bundle; onOpen: (section: Section) => void; onSystem: (focus: SystemFocus) => void; safetyOnly: boolean; opfCount: number | null }) {
   const version = versionState(bundle.version, []);
   const groups: { title: string; items: { id: string; title: string; purpose: string; meta: string; open: () => void }[] }[] = [
     {
@@ -226,11 +248,13 @@ function Home({ bundle, onOpen, onSystem }: { bundle: Bundle; onOpen: (section: 
       title: "Permit configuration",
       items: [
         { id: "types", title: "Permit Types", purpose: "The six system permit types and the modules each one carries.", meta: `${PERMIT_TYPE_PROFILES.length} system types`, open: () => onOpen("types") },
-        ...["areas", "equipment", "contractors", "work-types", "templates", "hazards", "controls", "ppe", "fire-extinguishers", "work-platforms"].map((id) => ({
+        ...["areas", "equipment", "contractors", "work-types", "templates", "hazards", "controls", "ppe", "fire-extinguishers", "work-platforms", "departments"].map((id) => ({
           id,
           title: CATALOG_COPY[id].title,
           purpose: CATALOG_COPY[id].purpose,
-          meta: `${(bundle.catalogs[id] ?? []).length} records`,
+          meta: id === "equipment"
+            ? `Manual ${(bundle.catalogs[id] ?? []).length} · OPF ${opfCount === null ? "unavailable" : opfCount}`
+            : `${(bundle.catalogs[id] ?? []).length} records`,
           open: () => onOpen(id as Section),
         })),
       ],
@@ -253,9 +277,14 @@ function Home({ bundle, onOpen, onSystem }: { bundle: Bundle; onOpen: (section: 
       ],
     },
   ];
+  const visible = safetyOnly
+    ? groups
+        .filter((group) => group.title === "Permit configuration")
+        .map((group) => ({ ...group, items: group.items.filter((item) => SAFETY_CATALOGS.has(item.id)) }))
+    : groups;
   return (
     <div className="admin-home">
-      {groups.map((group) => (
+      {visible.map((group) => (
         <AdminSection key={group.title} title={group.title}>
           <div className="admin-destinations">
             {group.items.map((item) => (
@@ -277,13 +306,26 @@ function catalogStatusLabel(catalog: string, enabled: boolean): string {
   return enabled ? "Enabled" : "Disabled";
 }
 
-function CatalogPanel({ catalog, token, rows, areas, onSaved }: { catalog: string; token: string | null; rows: CatalogItem[]; areas: CatalogItem[]; onSaved: () => Promise<void> }) {
+function singularCatalog(title: string): string {
+  const lower = title.toLowerCase();
+  if (lower.endsWith("ies")) return `${lower.slice(0, -3)}y`;
+  return lower.replace(/s$/, "");
+}
+
+function ppeClassificationLabel(value: string | null): string {
+  if (value === "PLANT_STANDARD") return "Plant standard";
+  if (value === "ADDITIONAL") return "Additional";
+  return "";
+}
+
+function CatalogPanel({ catalog, token, rows, areas, bundle, opfCount, onSaved }: { catalog: string; token: string | null; rows: CatalogItem[]; areas: CatalogItem[]; bundle: Bundle; opfCount: number | null; onSaved: () => Promise<void> }) {
   const copy = CATALOG_COPY[catalog];
   const [query, setQuery] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [restoreId, setRestoreId] = useState<string | null>(null);
-  const filtered = rows.filter((row) => `${row.name} ${row.code} ${row.detail ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()));
-  const visible = catalog === "areas"
+  const [publishing, setPublishing] = useState(false);
+  const filtered = rows.filter((row) => `${row.name} ${row.code} ${row.detail ?? ""} ${ppeClassificationLabel(row.parentId)}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const visible = catalog === "areas" || SAFETY_CATALOGS.has(catalog)
     ? [...filtered].sort((left, right) => Number(right.enabled) - Number(left.enabled) || left.displayOrder - right.displayOrder || left.name.localeCompare(right.name))
     : filtered;
   const editing = editingId === "new" ? "new" : visible.find((row) => row.id === editingId) ?? rows.find((row) => row.id === editingId) ?? null;
@@ -293,25 +335,29 @@ function CatalogPanel({ catalog, token, rows, areas, onSaved }: { catalog: strin
       <p className="admin-inline-note">
         {catalog === "areas"
           ? "ACTIVE Areas are available for New Permit selection. INACTIVE Areas stay on historical Permits and are not selectable for new work."
-          : "A referenced area, equipment item, or contractor is disabled rather than deleted, so historical permits keep their name."}
+          : catalog === "equipment"
+            ? `Manual / local equipment: ${rows.length} records. OPF equipment catalog: ${opfCount === null ? "unavailable" : opfCount} records from WMS_DATA. OPF equipment is not copied into this list.`
+            : SAFETY_CATALOGS.has(catalog)
+              ? "Draft edits stay here until you publish. New permits use the last published catalog. Disabling an entry keeps its name on historical permits."
+              : "A referenced area, equipment item, or contractor is disabled rather than deleted, so historical permits keep their name."}
       </p>
       <div className="admin-list-tools">
         <AdminField label="Search" width="standard">
           <input value={query} onChange={(event) => setQuery(event.target.value)} />
         </AdminField>
-        <AdminButton variant="primary" onClick={() => { setRestoreId(null); setEditingId("new"); }}>Add {copy.title.replace(/s$/, "").toLowerCase()}</AdminButton>
+        <AdminButton variant="primary" onClick={() => { setRestoreId(null); setEditingId("new"); }}>Add {singularCatalog(copy.title)}</AdminButton>
       </div>
       {visible.length === 0 ? (
-        <AdminEmptyState title="NOTHING CONFIGURED YET" action={<AdminButton variant="primary" onClick={() => setEditingId("new")}>Add {copy.title.replace(/s$/, "").toLowerCase()}</AdminButton>}>
+        <AdminEmptyState title="NOTHING CONFIGURED YET" action={<AdminButton variant="primary" onClick={() => setEditingId("new")}>Add {singularCatalog(copy.title)}</AdminButton>}>
           Add the first {copy.title.toLowerCase()} record for the plant.
         </AdminEmptyState>
       ) : (
         <div className="admin-list">
           {visible.map((row) => (
             <button key={row.id} type="button" id={`admin-catalog-${row.id}`} className="admin-row" onClick={() => { setRestoreId(`admin-catalog-${row.id}`); setEditingId(row.id); }}>
-              <div>
+              <div className="admin-row-copy">
                 <strong>{row.name}</strong>
-                <span>{row.code}</span>
+                {catalog === "ppe" && ppeClassificationLabel(row.parentId) ? <p>{ppeClassificationLabel(row.parentId)}</p> : null}
                 {row.detail ? <p>{row.detail}</p> : null}
               </div>
               <AdminStatus tone={row.enabled ? "ok" : "warn"}>{catalogStatusLabel(catalog, row.enabled)}</AdminStatus>
@@ -319,6 +365,12 @@ function CatalogPanel({ catalog, token, rows, areas, onSaved }: { catalog: strin
           ))}
         </div>
       )}
+      {SAFETY_CATALOGS.has(catalog) ? (
+        <AdminToolbar>
+          <AdminButton variant="primary" onClick={() => setPublishing(true)}>Publish catalogs</AdminButton>
+        </AdminToolbar>
+      ) : null}
+      {publishing ? <PublishReview token={token} bundle={bundle} permitTitle="safety catalog" onClose={() => setPublishing(false)} onSaved={onSaved} /> : null}
       {editing ? (
         <CatalogEditor
           key={editing === "new" ? "new" : editing.id}
@@ -370,10 +422,11 @@ function CatalogEditor({
   const [name, setName] = useState(row?.name ?? "");
   const [code, setCode] = useState(row?.code ?? (catalog === "templates" ? "GENERAL_WORK" : ""));
   const [detail, setDetail] = useState(row?.detail ?? "");
-  const [parentId, setParentId] = useState(row?.parentId ?? "");
+  const [parentId, setParentId] = useState(row?.parentId ?? (catalog === "ppe" ? "ADDITIONAL" : ""));
   const [enabled, setEnabled] = useState(row?.enabled ?? catalog !== "areas");
+  const [displayOrder, setDisplayOrder] = useState(row?.displayOrder ?? 0);
   const [notice, setNotice] = useState<Notice>(null);
-  const dirty = name !== (row?.name ?? "") || code !== (row?.code ?? (catalog === "templates" ? "GENERAL_WORK" : "")) || detail !== (row?.detail ?? "") || parentId !== (row?.parentId ?? "") || enabled !== (row?.enabled ?? catalog !== "areas");
+  const dirty = name !== (row?.name ?? "") || code !== (row?.code ?? (catalog === "templates" ? "GENERAL_WORK" : "")) || detail !== (row?.detail ?? "") || parentId !== (row?.parentId ?? (catalog === "ppe" ? "ADDITIONAL" : "")) || enabled !== (row?.enabled ?? catalog !== "areas") || displayOrder !== (row?.displayOrder ?? 0);
   const save = async (nextEnabled = enabled, close = true) => {
     if (!token) return;
     if (!name.trim()) {
@@ -387,7 +440,7 @@ function CatalogEditor({
     const resolvedEnabled = catalog === "areas" && !isConfirmedArea(name.trim()) ? false : nextEnabled;
     setNotice(null);
     try {
-      const saved = await saveCatalog(token, catalog, { id: row?.id, code: code || name, name: name.trim(), detail, enabled: resolvedEnabled, displayOrder: row?.displayOrder ?? 0, parentId: parentId || null });
+      const saved = await saveCatalog(token, catalog, { id: row?.id, code: code || name, name: name.trim(), detail, enabled: resolvedEnabled, displayOrder, parentId: parentId || null });
       if (close) {
         document.body.dataset.adminRestore = `admin-catalog-${saved.id}`;
         await onSaved(saved.id);
@@ -401,14 +454,13 @@ function CatalogEditor({
   };
   return (
     <AdminEditorModal
-      title={row ? `Edit ${copy.title.replace(/s$/, "").toLowerCase()}` : `New ${copy.title.replace(/s$/, "").toLowerCase()}`}
-      code={row?.code}
+      title={row ? `Edit ${singularCatalog(copy.title)}` : `New ${singularCatalog(copy.title)}`}
       subtitle={row?.name}
-      subject={`this ${copy.title.replace(/s$/, "").toLowerCase()}`}
+      subject={`this ${singularCatalog(copy.title)}`}
       dirty={dirty}
-      primaryLabel={row ? "Save changes" : `Create ${copy.title.replace(/s$/, "").toLowerCase()}`}
+      primaryLabel={row ? "Save changes" : `Create ${singularCatalog(copy.title)}`}
       restoreId={row ? `admin-catalog-${row.id}` : restoreId}
-      recordLabel={row?.code ?? "New"}
+      recordLabel={row?.name ?? "New"}
       onPrevious={onPrevious}
       onNext={onNext}
       onClose={onClose}
@@ -417,16 +469,51 @@ function CatalogEditor({
     >
       <AdminFieldGroup>
         <AdminField label={copy.name} width="standard"><input value={name} onChange={(event) => setName(event.target.value)} /></AdminField>
+        <AdminField label={copy.detail} width="wide"><input value={detail} onChange={(event) => setDetail(event.target.value)} /></AdminField>
+        <AdminField label="Enabled" width="small">
+          <select
+            value={enabled ? "yes" : "no"}
+            onChange={(event) => setEnabled(event.target.value === "yes")}
+            disabled={catalog === "areas" && !isConfirmedArea(name)}
+          >
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+        </AdminField>
+        {SAFETY_CATALOGS.has(catalog) ? (
+          <AdminField label="Display order" width="small" help="Lower numbers appear first.">
+            <input type="number" value={displayOrder} onChange={(event) => setDisplayOrder(Number(event.target.value) || 0)} />
+          </AdminField>
+        ) : null}
         {catalog === "templates" ? (
           <AdminField label="Permit type" width="standard" help="Templates point at a system permit type. They do not create a new one.">
             <select value={code} onChange={(event) => setCode(event.target.value)}>
               {PERMIT_TYPE_PROFILES.map((item) => <option key={item.code} value={item.code}>{item.title}</option>)}
             </select>
           </AdminField>
+        ) : row ? (
+          <details className="admin-advanced">
+            <summary>Technical</summary>
+            <p className="admin-inline-note">Internal code</p>
+            <p className="admin-technical-code">{row.code}</p>
+            <p className="admin-inline-note">This code stays fixed so rules and historical records keep the same identity.</p>
+          </details>
         ) : (
-          <AdminField label={copy.code} width="medium"><input value={code} onChange={(event) => setCode(event.target.value)} /></AdminField>
+          <details className="admin-advanced">
+            <summary>Technical</summary>
+            <AdminField label="Internal code" width="medium" help="Leave blank to derive a code from the name. The code cannot be changed after the record is saved.">
+              <input value={code} onChange={(event) => setCode(event.target.value)} />
+            </AdminField>
+          </details>
         )}
-        <AdminField label={copy.detail} width="wide"><input value={detail} onChange={(event) => setDetail(event.target.value)} /></AdminField>
+        {catalog === "ppe" ? (
+          <AdminField label="Classification" width="standard" help="Plant standard is the baseline. Additional PPE stays optional unless a rule requires it. Respiratory protection still asks for APR or ASR.">
+            <select value={parentId || "ADDITIONAL"} onChange={(event) => setParentId(event.target.value)}>
+              <option value="PLANT_STANDARD">Plant standard</option>
+              <option value="ADDITIONAL">Additional</option>
+            </select>
+          </AdminField>
+        ) : null}
         {catalog === "equipment" ? (
           <AdminField label="Area" width="standard" help="The area this equipment belongs to. New equipment uses ACTIVE Areas only.">
             <select value={parentId} onChange={(event) => setParentId(event.target.value)}>
@@ -1137,6 +1224,7 @@ function SystemStatus({ focus }: { focus: SystemFocus }) {
         <dl className="admin-facts" id="admin-sync">
           <div><dt>Last plant contact</dt><dd>{value("Last plant contact")}</dd></div>
           <div><dt>Last reference sync</dt><dd>{value("Last reference sync")}</dd></div>
+          <div><dt>Published catalog</dt><dd>{publishedConfigurationLabel()}</dd></div>
           <div><dt>Last permit sync</dt><dd>{value("Last permit sync")}</dd></div>
           <div><dt>Pending changes</dt><dd>{value("Pending changes")}</dd></div>
         </dl>

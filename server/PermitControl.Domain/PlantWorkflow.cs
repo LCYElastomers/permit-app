@@ -8,6 +8,7 @@ public static class PlantWorkflow
 {
     public const string EquipmentOwnerRole = "EQUIPMENT_OWNER";
     public const string EquipmentReady = "EQUIPMENT_READY";
+    public const string ShiftSupervisorAcknowledged = "SHIFT_SUPERVISOR_ACKNOWLEDGED";
     public const string PermitReceiverRole = nameof(AppRole.CRAFT_RECEIVER);
     public const string CraftParticipantRole = "Craft / Permit Receiver";
     public const string SupervisorOnDutyRole = "SUPERVISOR_ON_DUTY";
@@ -51,7 +52,8 @@ public static class PlantWorkflow
         IReadOnlyList<PermitApproval> approvals,
         IReadOnlyCollection<PermitModuleKind> modules,
         IReadOnlyCollection<QualificationType> qualified,
-        IReadOnlyList<string>? requirementBlockers = null)
+        IReadOnlyList<string>? requirementBlockers = null,
+        IReadOnlyList<PermitParticipant>? participants = null)
     {
         var gaps = new List<string>();
         if (permit.AreaId is null) gaps.Add("Area");
@@ -63,6 +65,11 @@ public static class PlantWorkflow
             gaps.Add("Atmospheric Monitoring");
         if (!HasDecision(approvals, permit.CurrentRevision, EquipmentReady)) gaps.Add("Equipment Owner");
         if (!HasDecision(approvals, permit.CurrentRevision, "ACCEPTED")) gaps.Add("Permit Receiver");
+        if (participants?.Any(item =>
+                item.RoleName == ShiftSupervisorParticipantRole
+                && !string.IsNullOrWhiteSpace(item.DisplayName)) == true
+            && !HasDecision(approvals, permit.CurrentRevision, ShiftSupervisorAcknowledged))
+            gaps.Add("Shift Supervisor");
         if (SpecialtyRequirements.Missing(permit.PermitType, modules, qualified).Count > 0) gaps.Add("Specialty qualifications");
         foreach (var qualification in SpecialtyRequirements.Required(permit.PermitType, modules))
         {
@@ -259,16 +266,13 @@ public static class PlantWorkflow
         }
         else if (!string.IsNullOrWhiteSpace(craftName))
         {
-            // Named free-text craft: authorizer may record acknowledgement on behalf.
+            // Named free-text craft requires an in-person signature. The facilitating session is not the signer.
             if (!canAcceptAsReceiver && !canRecordOnBehalf) return new CommandResult("capability-required");
         }
         else if (!canAcceptAsReceiver)
         {
             return new CommandResult("capability-required");
         }
-        var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
-        if (confirmed.Error is not null) return confirmed;
-        permit.UpdatedAt = now;
         string? displayOverride = null;
         string? jobTitleOverride = null;
         var onBehalf = assigned is null
@@ -276,9 +280,14 @@ public static class PlantWorkflow
             && !string.Equals(craftName, actor.DisplayName, StringComparison.OrdinalIgnoreCase);
         if (onBehalf)
         {
+            var manual = PersonnelSignOffs.ValidateManualCapture(actor.Id, confirmation.ClaimedSignerUserId, confirmation.Method, confirmation.SignatureStrokes);
+            if (manual is not null) return new CommandResult(manual);
             displayOverride = craftName;
-            jobTitleOverride = $"Acknowledged by {actor.DisplayName}";
+            jobTitleOverride = CraftParticipantRole;
         }
+        var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
+        if (confirmed.Error is not null) return confirmed;
+        permit.UpdatedAt = now;
 
         var recorded = LifecycleCommands.Record(
             permit,
@@ -291,7 +300,13 @@ public static class PlantWorkflow
             confirmation.Method,
             confirmation.SessionId,
             displayOverride,
-            jobTitleOverride);
+            jobTitleOverride,
+            attributeToActor: !onBehalf);
+        if (onBehalf)
+        {
+            var capture = PersonnelSignOffs.Capture(permit, CraftParticipantRole, craftName!, actor.Id, confirmation.SignatureStrokes!, now);
+            recorded = recorded with { Signature = capture.Signature, SignatureArtifact = capture.Artifact };
+        }
         if (assigned is null)
         {
             recorded = recorded with
@@ -308,6 +323,143 @@ public static class PlantWorkflow
         }
 
         return recorded;
+    }
+
+    public static CommandResult AcknowledgeShiftSupervisor(
+        Permit permit,
+        User actor,
+        UserCredential credential,
+        IReadOnlyCollection<string> roles,
+        IReadOnlyList<PermitParticipant> participants,
+        SignOffConfirmation confirmation,
+        int revision,
+        DateTimeOffset now,
+        IPinHasher hasher,
+        Guid? deviceId)
+    {
+        _ = roles;
+        if (permit.Status is not (PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW or PermitStatus.AUTHORIZED)) return new CommandResult("lifecycle-conflict");
+        if (permit.CurrentRevision != revision) return new CommandResult("revision-conflict");
+        var assigned = participants.LastOrDefault(item => item.RoleName == ShiftSupervisorParticipantRole && item.UserId is not null);
+        if (assigned is null) return new CommandResult("shift-supervisor-required");
+        if (assigned.UserId != actor.Id) return new CommandResult("signer-mismatch");
+        if (confirmation.ClaimedSignerUserId is Guid claimed && claimed != Guid.Empty && claimed != actor.Id)
+            return new CommandResult("signer-mismatch");
+        if (confirmation.Method == SignOffConfirmationMethod.IN_PERSON_SIGNATURE)
+            return new CommandResult("use-authenticated-signoff");
+        var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
+        if (confirmed.Error is not null) return confirmed;
+        permit.UpdatedAt = now;
+        return LifecycleCommands.Record(
+            permit,
+            actor,
+            ShiftSupervisorParticipantRole,
+            ShiftSupervisorAcknowledged,
+            PermitEventType.PERMIT_UPDATED,
+            now,
+            deviceId,
+            confirmation.Method,
+            confirmation.SessionId,
+            assigned.DisplayName,
+            "Shift Supervisor");
+    }
+
+    public static CommandResult RecordManualSignOff(
+        Permit permit,
+        User actor,
+        UserCredential credential,
+        IReadOnlyCollection<string> roles,
+        IReadOnlyList<PermitParticipant> participants,
+        IReadOnlyList<PermitApproval> approvals,
+        string role,
+        SignOffConfirmation confirmation,
+        int revision,
+        DateTimeOffset now,
+        IPinHasher hasher,
+        Guid? deviceId)
+    {
+        if (!PermitCapabilities.Has(roles, nameof(AppRole.PERMIT_AUTHORIZER)))
+            return new CommandResult("capability-required");
+        if (permit.Status is not (PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW or PermitStatus.AUTHORIZED))
+            return new CommandResult("lifecycle-conflict");
+        if (permit.CurrentRevision != revision) return new CommandResult("revision-conflict");
+        var resolved = ResolveManualRole(role, participants);
+        if (resolved.Error is not null) return new CommandResult(resolved.Error);
+        if (resolved.AssignedUserId == actor.Id) return new CommandResult("use-authenticated-signoff");
+        if (resolved.Decision == "ACCEPTED"
+            && permit.Status is PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW
+            && !HasDecision(approvals, permit.CurrentRevision, EquipmentReady))
+            return new CommandResult("equipment-owner-signoff-required");
+        var manual = PersonnelSignOffs.ValidateManualCapture(actor.Id, confirmation.ClaimedSignerUserId, confirmation.Method, confirmation.SignatureStrokes);
+        if (manual is not null) return new CommandResult(manual);
+        var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
+        if (confirmed.Error is not null) return confirmed;
+        permit.UpdatedAt = now;
+        var recorded = LifecycleCommands.Record(
+            permit,
+            actor,
+            resolved.ActingRole,
+            resolved.Decision,
+            resolved.EventType,
+            now,
+            deviceId,
+            confirmation.Method,
+            confirmation.SessionId,
+            resolved.PrintedName,
+            resolved.Responsibility,
+            attributeToActor: false);
+        var capture = PersonnelSignOffs.Capture(permit, resolved.ActingRole, resolved.PrintedName, actor.Id, confirmation.SignatureStrokes!, now);
+        return recorded with { Signature = capture.Signature, SignatureArtifact = capture.Artifact };
+    }
+
+    private readonly record struct ManualRole(
+        string? Error,
+        string Decision,
+        string ActingRole,
+        string PrintedName,
+        string Responsibility,
+        PermitEventType EventType,
+        Guid? AssignedUserId);
+
+    private static ManualRole ResolveManualRole(string role, IReadOnlyList<PermitParticipant> participants)
+    {
+        var key = role.Trim();
+        if (key.Equals("CRAFT_RECEIVER", StringComparison.OrdinalIgnoreCase)
+            || key.Equals(CraftParticipantRole, StringComparison.OrdinalIgnoreCase))
+        {
+            var named = participants.LastOrDefault(item =>
+                item.RoleName == CraftParticipantRole || (item.RoleName == PermitReceiverRole && item.UserId is null));
+            if (string.IsNullOrWhiteSpace(named?.DisplayName))
+                return new ManualRole("craft-name-required", "", "", "", "", default, null);
+            return new ManualRole(null, "ACCEPTED", PermitReceiverRole, named!.DisplayName!.Trim(), CraftParticipantRole, PermitEventType.PERMIT_ACCEPTED, named.UserId);
+        }
+
+        if (key.Equals(ShiftSupervisorParticipantRole, StringComparison.OrdinalIgnoreCase))
+        {
+            var named = participants.LastOrDefault(item => item.RoleName == ShiftSupervisorParticipantRole);
+            if (string.IsNullOrWhiteSpace(named?.DisplayName))
+                return new ManualRole("shift-supervisor-required", "", "", "", "", default, null);
+            return new ManualRole(null, ShiftSupervisorAcknowledged, ShiftSupervisorParticipantRole, named!.DisplayName!.Trim(), "Shift Supervisor", PermitEventType.PERMIT_UPDATED, named.UserId);
+        }
+
+        if (key.Equals(EquipmentOwnerRole, StringComparison.OrdinalIgnoreCase))
+        {
+            var named = participants.LastOrDefault(item => item.RoleName == EquipmentOwnerRole);
+            if (named is null) return new ManualRole("equipment-owner-required", "", "", "", "", default, null);
+            var printed = string.IsNullOrWhiteSpace(named.DisplayName) ? "Equipment Owner" : named.DisplayName.Trim();
+            return new ManualRole(null, EquipmentReady, EquipmentOwnerRole, printed, "Equipment Owner", PermitEventType.PERMIT_UPDATED, named.UserId);
+        }
+
+        if (Enum.TryParse<QualificationType>(key, true, out var qualification) && Enum.IsDefined(qualification))
+        {
+            var roleName = SpecialtyRequirements.RoleName(qualification);
+            var named = participants.LastOrDefault(item => item.RoleName == roleName);
+            if (string.IsNullOrWhiteSpace(named?.DisplayName))
+                return new ManualRole("specialty-assignee-required", "", "", "", "", default, null);
+            return new ManualRole(null, SpecialtyRequirements.AcknowledgementDecision(qualification), roleName, named!.DisplayName!.Trim(), roleName, PermitEventType.PERMIT_UPDATED, named.UserId);
+        }
+
+        return new ManualRole("specialty-not-applicable", "", "", "", "", default, null);
     }
 
     public static CommandResult AcknowledgeSpecialty(
@@ -366,12 +518,13 @@ public static class PlantWorkflow
         DateTimeOffset now,
         IPinHasher hasher,
         Guid? deviceId,
-        IReadOnlyList<string>? requirementBlockers = null)
+        IReadOnlyList<string>? requirementBlockers = null,
+        IReadOnlyList<PermitParticipant>? participants = null)
     {
         if (!PermitCapabilities.Has(roles, nameof(AppRole.PERMIT_AUTHORIZER))) return new CommandResult("capability-required");
         if (permit.Status is not (PermitStatus.DRAFT or PermitStatus.PENDING_REVIEW)) return new CommandResult("lifecycle-conflict");
         if (permit.CurrentRevision != revision) return new CommandResult("revision-conflict");
-        var gaps = MissingForIssue(permit, areaName, hazardCount, controlCount, ppeCount, atmosphereReady, approvals, modules, qualified, requirementBlockers);
+        var gaps = MissingForIssue(permit, areaName, hazardCount, controlCount, ppeCount, atmosphereReady, approvals, modules, qualified, requirementBlockers, participants);
         if (gaps.Count > 0) return new CommandResult(IssueErrorCode(gaps[0]));
         var confirmed = LifecycleCommands.Confirm(credential, confirmation, actor.Id, now, hasher, deviceId);
         if (confirmed.Error is not null) return confirmed;
@@ -559,12 +712,13 @@ public static class PlantWorkflow
     }
 
     private static bool HasDecision(IReadOnlyList<PermitApproval> approvals, int revision, string decision) =>
-        approvals.Any(item => item.Decision == decision && item.PermitRevision == revision);
+        approvals.Any(item => item.Decision == decision && item.PermitRevision == revision && item.InvalidatedAt is null);
 
     private static string IssueErrorCode(string gap) => gap switch
     {
         "Equipment Owner" => "equipment-owner-signoff-required",
         "Permit Receiver" => "permit-receiver-signoff-required",
+        "Shift Supervisor" => "shift-supervisor-signoff-required",
         "Specialty qualifications" => "specialty-incomplete",
         _ when gap.Contains("acknowledgement", StringComparison.OrdinalIgnoreCase) => "specialty-signoff-required",
         _ when gap.StartsWith("Field:", StringComparison.OrdinalIgnoreCase) => "permit-not-ready",

@@ -1060,6 +1060,9 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
                         .HasMaxLength(160)
                         .HasColumnType("character varying(160)");
 
+                    b.Property<DateTimeOffset?>("InvalidatedAt")
+                        .HasColumnType("timestamptz");
+
                     b.Property<string>("JobTitleSnapshot")
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)");
@@ -1724,6 +1727,84 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
                     b.ToTable("permit_rules", (string)null);
                 });
 
+            modelBuilder.Entity("PermitControl.Domain.PermitSignature", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ArtifactId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ConfirmationMethod")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("FacilitatingUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("InvalidatedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<Guid>("PermitId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("PermitRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PrintedName")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<DateTimeOffset>("SignedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<Guid?>("SignerUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ArtifactId");
+
+                    b.HasIndex("FacilitatingUserId");
+
+                    b.HasIndex("SignerUserId");
+
+                    b.HasIndex("PermitId", "PermitRevision", "Role");
+
+                    b.ToTable("permit_signatures", (string)null);
+                });
+
+            modelBuilder.Entity("PermitControl.Domain.PermitSignatureArtifact", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CapturedAt")
+                        .HasColumnType("timestamptz");
+
+                    b.Property<string>("MediaType")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("StrokeData")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("permit_signature_artifacts", (string)null);
+                });
+
             modelBuilder.Entity("PermitControl.Domain.PermitSuspension", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1882,6 +1963,55 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("ppe_definitions", (string)null);
+                });
+
+            modelBuilder.Entity("PermitControl.Domain.PublishedCatalogItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Catalog")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Classification")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<int>("ConfigurationVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsPlaceholder")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ConfigurationVersion", "Catalog", "Code")
+                        .IsUnique();
+
+                    b.ToTable("published_catalog_items", (string)null);
                 });
 
             modelBuilder.Entity("PermitControl.Domain.Role", b =>
@@ -2921,6 +3051,31 @@ namespace PermitControl.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Permit");
+                });
+
+            modelBuilder.Entity("PermitControl.Domain.PermitSignature", b =>
+                {
+                    b.HasOne("PermitControl.Domain.PermitSignatureArtifact", null)
+                        .WithMany()
+                        .HasForeignKey("ArtifactId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("PermitControl.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("FacilitatingUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PermitControl.Domain.Permit", null)
+                        .WithMany()
+                        .HasForeignKey("PermitId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PermitControl.Domain.User", null)
+                        .WithMany()
+                        .HasForeignKey("SignerUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("PermitControl.Domain.PermitSuspension", b =>

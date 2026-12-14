@@ -3,7 +3,7 @@ import { checkingPlantLink, syncMayStart, type PlantLink, type PlantLinkSnapshot
 import { presentAreaCatalog, type AreaCatalog, type AreaRecord } from "./areas";
 import { refreshAreaCatalog } from "./areaRefresh";
 import { refreshEquipmentCatalog } from "./equipmentRefresh";
-import { refreshPublishedForms } from "./formRefresh";
+import { hydratePublishedForms, refreshPublishedForms } from "./formRefresh";
 import { listCachedAreas, notePlantContact, noteSyncCycle, onLocalStoreChanged, readLocalStatus, type LocalView } from "./localStore";
 import { pushGeneralWorkCreates, pushPermitRevisions, pushPermitSubmissions, type PushStep } from "./permitPush";
 import { startPlantLinkMonitor } from "./plantLink";
@@ -211,6 +211,7 @@ export function DeviceProvider({ children }: { children: ReactNode }) {
 
     void (async () => {
       try {
+        await hydratePublishedForms();
         const status = await readLocalStatus();
         const areas = await listCachedAreas();
         if (stopped) return;

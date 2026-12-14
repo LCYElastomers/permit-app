@@ -285,14 +285,22 @@ function stringList(value: unknown): string[] {
   });
 }
 
-function signatureRecord(value: unknown): Record<string, { name: string; time: string }> {
+function signatureRecord(value: unknown): Record<string, { name: string; time: string; strokes?: string; facilitator?: string; method?: string; revision?: number; responsibility?: string }> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const record: Record<string, { name: string; time: string }> = {};
+  const record: Record<string, { name: string; time: string; strokes?: string; facilitator?: string; method?: string; revision?: number; responsibility?: string }> = {};
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
     if (!item || typeof item !== "object") continue;
-    const signature = item as { name?: unknown; time?: unknown };
+    const signature = item as { name?: unknown; time?: unknown; strokes?: unknown; facilitator?: unknown; method?: unknown; revision?: unknown; responsibility?: unknown };
     if (typeof signature.name !== "string") continue;
-    record[key] = { name: signature.name, time: typeof signature.time === "string" ? signature.time : "" };
+    record[key] = {
+      name: signature.name,
+      time: typeof signature.time === "string" ? signature.time : "",
+      ...(typeof signature.strokes === "string" ? { strokes: signature.strokes } : {}),
+      ...(typeof signature.facilitator === "string" ? { facilitator: signature.facilitator } : {}),
+      ...(typeof signature.method === "string" ? { method: signature.method } : {}),
+      ...(typeof signature.revision === "number" ? { revision: signature.revision } : {}),
+      ...(typeof signature.responsibility === "string" ? { responsibility: signature.responsibility } : {}),
+    };
   }
   return record;
 }

@@ -61,6 +61,25 @@ const KIND_FROM_CODE: Record<ClassificationCode, PermitKind> = {
   LIVE_ELECTRICAL: "live-electrical",
 };
 
+export function presentWorkActivities(
+  catalog: { code: string; name: string; enabled: boolean; isPlaceholder: boolean; displayOrder: number }[],
+): WorkActivityOption[] {
+  return catalog
+    .filter((item) => item.enabled && !item.isPlaceholder)
+    .sort((left, right) => left.displayOrder - right.displayOrder || left.name.localeCompare(right.name))
+    .map((item) => {
+      const known = WORK_ACTIVITIES.find((activity) => activity.code === item.code);
+      if (known) return { ...known, label: item.name };
+      return {
+        code: item.code as WorkActivityCode,
+        label: item.name,
+        classification: null,
+        modules: [],
+        unresolved: false,
+      };
+    });
+}
+
 export function isWorkActivityCode(value: string): value is WorkActivityCode {
   return (WORK_ACTIVITY_CODES as readonly string[]).includes(value);
 }

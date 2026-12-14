@@ -24,6 +24,8 @@ public sealed class PermitDbContext(DbContextOptions<PermitDbContext> options) :
     public DbSet<PermitEvent> PermitEvents => Set<PermitEvent>();
     public DbSet<PermitParticipant> PermitParticipants => Set<PermitParticipant>();
     public DbSet<PermitApproval> PermitApprovals => Set<PermitApproval>();
+    public DbSet<PermitSignature> PermitSignatures => Set<PermitSignature>();
+    public DbSet<PermitSignatureArtifact> PermitSignatureArtifacts => Set<PermitSignatureArtifact>();
     public DbSet<PermitModule> PermitModules => Set<PermitModule>();
     public DbSet<PermitHazard> PermitHazards => Set<PermitHazard>();
     public DbSet<PermitControlRecord> PermitControls => Set<PermitControlRecord>();
@@ -55,6 +57,7 @@ public sealed class PermitDbContext(DbContextOptions<PermitDbContext> options) :
     public DbSet<PermitFieldChoice> PermitFieldChoices => Set<PermitFieldChoice>();
     public DbSet<FormPublication> FormPublications => Set<FormPublication>();
     public DbSet<PermitRule> PermitRules => Set<PermitRule>();
+    public DbSet<PublishedCatalogItem> PublishedCatalogItems => Set<PublishedCatalogItem>();
     public DbSet<ConfigurationAudit> ConfigurationAudits => Set<ConfigurationAudit>();
     public DbSet<ClassificationDefinition> ClassificationDefinitions => Set<ClassificationDefinition>();
     public DbSet<PermitClassification> PermitClassifications => Set<PermitClassification>();

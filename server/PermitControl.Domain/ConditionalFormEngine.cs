@@ -148,9 +148,7 @@ public static class ConditionalFormEngine
 
         // Plant Standard PPE (auto-applied) or other approved selections satisfy the PPE gate.
         // Placeholder-only selections do not. Catalog presence alone is not readiness.
-        var catalog = ppeCatalog is { Count: > 0 }
-            ? ppeCatalog
-            : [.. PublishedFormPacks.DefaultPlantStandardPpe, .. PublishedFormPacks.DefaultAdditionalPpe];
+        var catalog = ppeCatalog ?? DefaultPpeCatalog();
         var plantStandardCodes = catalog
             .Where(item => item.Classification.Equals("PLANT_STANDARD", StringComparison.OrdinalIgnoreCase) && item.Enabled && !item.IsPlaceholder)
             .Select(item => item.Code)
@@ -315,11 +313,12 @@ public static class ConditionalFormEngine
             choice.Code.Equals(code, StringComparison.OrdinalIgnoreCase) && choice.IsPlaceholder));
     }
 
+    private static IReadOnlyList<FormCatalogItem> DefaultPpeCatalog() =>
+        [.. PublishedFormPacks.DefaultPlantStandardPpe, .. PublishedFormPacks.DefaultAdditionalPpe];
+
     private static bool IsPlaceholderPpe(string code, IReadOnlyList<FormCatalogItem>? catalog)
     {
-        var source = catalog is { Count: > 0 }
-            ? catalog
-            : [.. PublishedFormPacks.DefaultPlantStandardPpe, .. PublishedFormPacks.DefaultAdditionalPpe];
+        var source = catalog ?? DefaultPpeCatalog();
         var match = source.FirstOrDefault(item => item.Code.Equals(code, StringComparison.OrdinalIgnoreCase));
         if (match is not null) return match.IsPlaceholder;
         // Unknown free-text PPE (legacy draft) is treated as unconfirmed until catalog-approved.

@@ -160,7 +160,31 @@ public sealed class PermitApproval
     public string? WindowsUsernameSnapshot { get; set; }
     public string? ConfirmationMethod { get; set; }
     public Guid? SessionId { get; set; }
+    public DateTimeOffset? InvalidatedAt { get; set; }
     public Permit? Permit { get; set; }
+}
+
+public sealed class PermitSignature
+{
+    public Guid Id { get; set; }
+    public Guid PermitId { get; set; }
+    public int PermitRevision { get; set; }
+    public string Role { get; set; } = "";
+    public string PrintedName { get; set; } = "";
+    public Guid? SignerUserId { get; set; }
+    public Guid FacilitatingUserId { get; set; }
+    public DateTimeOffset SignedAt { get; set; }
+    public string ConfirmationMethod { get; set; } = "";
+    public Guid? ArtifactId { get; set; }
+    public DateTimeOffset? InvalidatedAt { get; set; }
+}
+
+public sealed class PermitSignatureArtifact
+{
+    public Guid Id { get; set; }
+    public string MediaType { get; set; } = "application/json";
+    public string StrokeData { get; set; } = "";
+    public DateTimeOffset CapturedAt { get; set; }
 }
 
 public sealed class PermitModule

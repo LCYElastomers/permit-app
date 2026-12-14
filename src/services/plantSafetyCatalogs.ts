@@ -54,6 +54,20 @@ export const APPROVED_HAZARDS: SafetyCatalogRow[] = [
   { code: "OTHER", name: "Other", displayOrder: 900 },
 ];
 
+/** Permit hazards offered before hazards.xlsx. fall and other are already FALL and OTHER. */
+export const PREVIOUSLY_SELECTABLE_HAZARDS: SafetyCatalogRow[] = [
+  { code: "atmospheric", name: "Atmospheric", displayOrder: 1010 },
+  { code: "stored energy", name: "Stored Energy", displayOrder: 1020 },
+  { code: "chemical exposure", name: "Chemical Exposure", displayOrder: 1030 },
+  { code: "fire/hot work", name: "Fire / Hot Work", displayOrder: 1040 },
+  { code: "engulfment", name: "Engulfment", displayOrder: 1050 },
+  { code: "excavation/cave-in", name: "Excavation / Cave-In", displayOrder: 1060 },
+  { code: "underground utilities", name: "Underground Utilities", displayOrder: 1070 },
+  { code: "traffic", name: "Traffic", displayOrder: 1080 },
+  { code: "water", name: "Water", displayOrder: 1090 },
+  { code: "electrical", name: "Electrical", displayOrder: 1100 },
+];
+
 export const PLANT_STANDARD_PPE: SafetyCatalogRow[] = [
   { code: "HARD_HAT", name: "Hard Hat", displayOrder: 10 },
   { code: "SAFETY_GLASSES", name: "Safety Glasses", displayOrder: 20 },

@@ -160,7 +160,7 @@ export interface PermitDraft {
   controls: string[];
   fields: Record<string, string>;
   names: Record<string, string>;
-  signatures: Record<string, { name: string; time: string }>;
+  signatures: Record<string, { name: string; time: string; strokes?: string; facilitator?: string; method?: string; revision?: number; responsibility?: string }>;
   /** Specialty answers retained when a classification becomes inactive. */
   retainedModuleState: Record<string, Record<string, string>>;
   updated: string;

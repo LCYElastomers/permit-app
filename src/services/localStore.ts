@@ -140,6 +140,10 @@ export interface CatalogCacheRow {
   payload: string;
 }
 
+export async function listReferenceCatalog(catalog: string): Promise<CatalogCacheRow[]> {
+  return invokeCommand<CatalogCacheRow[]>("list_reference_catalog", { catalog });
+}
+
 export async function replaceReferenceCatalog(catalog: string, rows: CatalogCacheRow[]): Promise<void> {
   await invokeCommand("replace_reference_catalog", { catalog, rows });
 }

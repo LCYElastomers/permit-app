@@ -8,22 +8,32 @@ import { useDevice } from "../services/device";
 import { localDraftLabel } from "../services/generalWorkDraft";
 import {
   acknowledgeEquipment,
+  acknowledgeShiftSupervisor,
+  acknowledgeSpecialty,
   actOnPlantPermit,
   canPerform,
   getPlantPermit,
   notifyPlantPermitsChanged,
   permitFromPlant,
   pinMessage,
+  recordManualSignOff,
   type PlantPermit,
 } from "../services/plantDirectory";
 import {
   confirmationBody,
-  fetchLifecycleRequiresPin,
   SIGN_OFF_ATTESTATIONS,
   signOffMessage,
 } from "../services/signOff";
-import { PinInput } from "../components/PinInput";
 import { AdminEditorModal } from "../components/admin";
+import { SignaturePad } from "../components/SignaturePad";
+import {
+  applyLocalSignature,
+  personnelSignOffPlan,
+  SIGNATURE_ATTESTATION,
+  signOffCaptured,
+  usesAuthenticatedSession,
+  type SignOffRequirement,
+} from "../services/personnelSignOffs";
 import { useIdentity } from "../services/identity";
 import { describePermitSave } from "../services/syncStatus";
 import { draftDocumentTarget, documentActionPlacement } from "../services/permitDocumentActions";
@@ -34,20 +44,20 @@ import {
   applyActivityChange,
   draftDisplayTitle,
   unresolvedActivities,
-  WORK_ACTIVITIES,
+  presentWorkActivities,
 } from "../services/workActivities";
 import {
   activeCompanyDisplay,
-  DEFAULT_ADDITIONAL_PPE,
-  DEFAULT_FIRE_EXTINGUISHERS,
-  DEFAULT_PLANT_STANDARD_PPE,
   evaluateRequirements,
   getDepartmentsCatalog,
-  getFireExtinguisherCatalog,
-  getHazardCatalog,
-  getPpeCatalog,
-  getWorkPlatformCatalog,
+  isPublishedConfiguration,
   lcyCompanyLabel,
+  selectableControls,
+  selectableFireExtinguishers,
+  selectableHazards,
+  selectablePpe,
+  selectableWorkActivities,
+  selectableWorkPlatforms,
   multiSelectValues,
   retainHiddenAnswers,
   toggleMultiSelect,
@@ -57,7 +67,6 @@ import {
 import { usePermits } from "../state/PermitStore";
 import type { PermitDraft } from "../types";
 import {
-  CONTROLS,
   STEPS,
   issueBlockers,
   preparationGaps,
@@ -69,13 +78,15 @@ import { EquipmentPicker } from "../components/EquipmentPicker";
 import { YesNoControl } from "../components/YesNoControl";
 import { Field, Section, TouchSelect } from "../components/ui";
 import { ContextualBack } from "../components/ContextualBack";
-import { APPROVED_HAZARDS, isWorkingAtHeightsHazard } from "../services/plantSafetyCatalogs";
+import { isWorkingAtHeightsHazard } from "../services/plantSafetyCatalogs";
 import { shiftSupervisorByCode, shiftSupervisorPickerOptions } from "../services/shiftSupervisors";
 
-function hazardOptions(): string[] {
-  const cached = getHazardCatalog().filter((item) => item.enabled);
-  if (cached.length > 0) return cached.map((item) => item.code);
-  return APPROVED_HAZARDS.map((item) => item.code);
+function CatalogPending({ what }: { what: string }) {
+  return (
+    <p className="empty tight" role="status">
+      {what} is not available until an approved catalog is published to this workstation. Unapproved placeholder choices are not used for permit readiness.
+    </p>
+  );
 }
 
 export function NewPermit() {
@@ -186,10 +197,12 @@ export function NewPermit() {
           <p className="step-purpose">{STEP_PURPOSE[form.step]}</p>
           {form.step === 0 && <ScopeStep form={form} patch={patch} catalog={catalog} />}
           {form.step === 1 && (
+            <>
+            {isPublishedConfiguration() ? null : <CatalogPending what="Hazards" />}
             <ChoiceStep
               index="02"
               title="HAZARDS"
-              options={hazardOptions()}
+              options={isPublishedConfiguration() ? selectableHazards().map((item) => item.code) : []}
               selected={form.hazards}
               onToggle={(value) => {
                 const hazards = toggleItem(form.hazards, value);
@@ -198,17 +211,20 @@ export function NewPermit() {
                 const next = evaluateRequirements(nextDraft).visibleFields;
                 patch({ hazards, ...retainHiddenAnswers(form, previous, next) });
               }}
-              otherKey="other"
+              otherKey="OTHER"
               otherLabel="Other hazard"
               otherValue={form.fields.otherHazard ?? ""}
               onOther={(value) => setField("otherHazard", value)}
             />
+            </>
           )}
           {form.step === 2 && (
+            <>
+            {isPublishedConfiguration() ? null : <CatalogPending what="Controls" />}
             <ChoiceStep
               index="03"
               title="CONTROLS"
-              options={CONTROLS}
+              options={isPublishedConfiguration() ? selectableControls().map((item) => item.code) : []}
               selected={form.controls}
               onToggle={(value) => patch({ controls: toggleItem(form.controls, value) })}
               otherKey="other controls"
@@ -216,6 +232,7 @@ export function NewPermit() {
               otherValue={form.fields.otherControl ?? ""}
               onOther={(value) => setField("otherControl", value)}
             />
+            </>
           )}
           {form.step === 3 && <DetailStep form={form} setField={setField} patch={patch} />}
           {form.step === 4 && <FinalPermitCheck form={form} onOpen={(index) => patch({ step: index })} />}
@@ -430,11 +447,11 @@ function ScopeStep({
           <TouchSelect
             label="Department"
             value={form.fields.departmentCode ?? ""}
-            placeholder="Select department"
-            options={getDepartmentsCatalog().map((item) => ({
+            options={(isPublishedConfiguration() ? getDepartmentsCatalog() : []).map((item) => ({
               id: item.code,
               label: item.name,
             }))}
+            placeholder={isPublishedConfiguration() ? "Select department" : "Approved department catalog is not published"}
             onChange={(id) => {
               patch({
                 company: lcyCompanyLabel(id),
@@ -509,9 +526,10 @@ function ScopeStep({
       </div>
       <div className="exclusion-block">
         <div className="subhead">WORK ACTIVITIES</div>
-        <p className="field-help">Does the work involve any of the following?</p>
+        <p className="field-help">Does the work involve any of the following? These selections drive classification.</p>
+        {isPublishedConfiguration() ? null : <CatalogPending what="Work activities" />}
         <div className="choice-grid">
-          {WORK_ACTIVITIES.map((activity) => {
+          {presentWorkActivities(selectableWorkActivities()).map((activity) => {
             const selected = (form.activities ?? []).includes(activity.code);
             return (
               <button
@@ -549,17 +567,16 @@ function DetailStep({
   setField: (key: string, value: string) => void;
   patch: (partial: Partial<PermitDraft>) => void;
 }) {
-  const published = visibleFieldDefinitions(form);
+  const publishedReady = isPublishedConfiguration();
+  const published = publishedReady ? visibleFieldDefinitions(form) : [];
   const legacy = applicableDetailFields(form).filter((item) => {
     if (item.key === "heightControls") return false; // WaH comes from hazards via published pack
     if (item.key === "ppe" || item.key === "electricalPpe") return false;
     return !published.some((field) => field.code.toLowerCase() === item.key.toLowerCase());
   });
-  const plantStandard = (getPpeCatalog().length ? getPpeCatalog() : [...DEFAULT_PLANT_STANDARD_PPE, ...DEFAULT_ADDITIONAL_PPE])
-    .filter((item) => item.classification === "PLANT_STANDARD");
-  const additional = (getPpeCatalog().length ? getPpeCatalog() : [...DEFAULT_PLANT_STANDARD_PPE, ...DEFAULT_ADDITIONAL_PPE])
-    .filter((item) => item.classification === "ADDITIONAL");
-  const extinguishers = getFireExtinguisherCatalog().length ? getFireExtinguisherCatalog() : DEFAULT_FIRE_EXTINGUISHERS;
+  const plantStandard = selectablePpe().filter((item) => item.classification === "PLANT_STANDARD");
+  const additional = selectablePpe().filter((item) => item.classification === "ADDITIONAL");
+  const extinguishers = selectableFireExtinguishers();
 
   const setAnswer = (key: string, value: string) => {
     const previous = evaluateRequirements(form).visibleFields;
@@ -600,6 +617,8 @@ function DetailStep({
           </label>
         ))}
       </div>
+
+      {publishedReady ? null : <CatalogPending what="PPE, fire extinguishers, and work platforms" />}
 
       <div className="exclusion-block">
         <div className="subhead">PLANT STANDARD PPE</div>
@@ -652,7 +671,7 @@ function ConditionalField({
 }: {
   field: PublishedFieldDefinition;
   form: PermitDraft;
-  extinguishers: typeof DEFAULT_FIRE_EXTINGUISHERS;
+  extinguishers: { code: string; name: string; isPlaceholder: boolean }[];
   onChange: (key: string, value: string) => void;
 }) {
   const value = form.fields[field.code] ?? "";
@@ -685,7 +704,7 @@ function ConditionalField({
     );
   }
   if (field.fieldType === "SINGLE_SELECT" || field.fieldType === "CATALOG_PICKER") {
-    const platforms = getWorkPlatformCatalog().length ? getWorkPlatformCatalog() : [];
+    const platforms = selectableWorkPlatforms();
     const choices =
       field.code === "FIRE_EXTINGUISHER_TYPE"
         ? extinguishers.map((item) => ({ code: item.code, label: item.name, isPlaceholder: item.isPlaceholder }))
@@ -720,9 +739,9 @@ function ConditionalField({
   if (field.fieldType === "MULTI_SELECT") {
     const options =
       field.code === "WAH_ADDITIONAL_PPE"
-        ? DEFAULT_ADDITIONAL_PPE.map((item) => ({ code: item.code, label: item.name, isPlaceholder: item.isPlaceholder }))
+        ? selectablePpe().filter((item) => item.classification === "ADDITIONAL").map((item) => ({ code: item.code, label: item.name, isPlaceholder: item.isPlaceholder }))
         : field.code === "WAH_CONTROLS"
-          ? CONTROLS.map((code) => ({ code, label: catalogLabel(code), isPlaceholder: false }))
+          ? selectableControls().map((item) => ({ code: item.code, label: item.name, isPlaceholder: item.isPlaceholder }))
           : field.choices;
     const selected = multiSelectValues(value);
     return (
@@ -804,7 +823,7 @@ function ChoiceStep({
           </button>
         ))}
       </div>
-      {selected.includes(otherKey) ? (
+      {selected.includes(otherKey) || selected.includes(otherKey.toLowerCase()) || selected.includes("OTHER_CONTROLS") || selected.includes("other controls") ? (
         <label className="form-field other-field">
           <span>{otherLabel}</span>
           <input type="text" value={otherValue} onChange={(event) => onOther(event.target.value)} />
@@ -850,9 +869,12 @@ function FinalPermitCheck({ form, onOpen }: { form: PermitDraft; onOpen: (step: 
   const evaluation = evaluateRequirements(form);
   const specialty = visibleFieldDefinitions(form).filter((item) => (form.fields[item.code] ?? "").trim());
   const gaps = preparationGaps(form);
+  const signOffsComplete = personnelSignOffPlan(form).every((item) =>
+    signOffCaptured(form.signatures[item.role], item.manual || item.role === "CRAFT_RECEIVER"));
   const ready = gaps.length === 0 && issues.every((item) => item.status === "COMPLETE")
-    && !evaluation.readinessBlockers.some((item) => item.startsWith("Field:"));
-  const activities = WORK_ACTIVITIES.filter((item) => (form.activities ?? []).includes(item.code));
+    && !evaluation.readinessBlockers.some((item) => item.startsWith("Field:"))
+    && signOffsComplete;
+  const activities = (form.activities ?? []).map((code) => ({ code, label: catalogLabel(code) }));
 
   const fieldBlockers = evaluation.readinessBlockers
     .filter((item) => item.startsWith("Field:"))
@@ -896,38 +918,26 @@ function FinalPermitCheck({ form, onOpen }: { form: PermitDraft; onOpen: (step: 
         ))}
         <button
           type="button"
-          className={`readiness-row${form.names.authorizer || form.requester.trim() ? " is-complete" : ""}`}
-          onClick={() => onOpen(0)}
+          className={`readiness-row${form.names.authorizer ? " is-complete" : ""}`}
+          onClick={() => onOpen(5)}
         >
           <span>Permit Authorizer</span>
-          <strong>{form.names.authorizer ? form.names.authorizer : "REQUIRED ›"}</strong>
+          <strong>{form.names.authorizer ? "FINAL AUTHORIZATION ›" : "REQUIRED ›"}</strong>
         </button>
-        <button
-          type="button"
-          className={`readiness-row${form.requester.trim() ? " is-complete" : ""}`}
-          onClick={() => onOpen(0)}
-        >
-          <span>Shift Supervisor</span>
-          <strong>{form.requester.trim() ? form.requester : "REQUIRED ›"}</strong>
-        </button>
-        <button
-          type="button"
-          className={`readiness-row${form.craft.trim() ? " is-complete" : ""}`}
-          onClick={() => onOpen(0)}
-        >
-          <span>Craft / Permit Receiver</span>
-          <strong>{form.craft.trim() ? form.craft : "REQUIRED ›"}</strong>
-        </button>
-        <button type="button" className="readiness-row" onClick={() => onOpen(5)}>
-          <span>Equipment Owner</span>
-          <strong>PENDING ›</strong>
-        </button>
-        {specialty.length > 0 ? (
-          <button type="button" className="readiness-row" onClick={() => onOpen(3)}>
-            <span>Specialty personnel</span>
-            <strong>REVIEW ›</strong>
-          </button>
-        ) : null}
+        {personnelSignOffPlan(form).map((item) => {
+          const signed = signOffCaptured(form.signatures[item.role], item.manual || item.role === "CRAFT_RECEIVER");
+          return (
+            <button
+              key={item.role}
+              type="button"
+              className={`readiness-row${signed ? " is-complete" : ""}`}
+              onClick={() => onOpen(5)}
+            >
+              <span>{item.label}</span>
+              <strong>{signed ? "SIGNED" : "SIGNATURE REQUIRED ›"}</strong>
+            </button>
+          );
+        })}
         <button
           type="button"
           className={`readiness-row${ready && form.names.authorizer ? " is-complete" : ""}`}
@@ -1060,17 +1070,12 @@ function AuthorizationStep({
   const first = gaps[0];
   const [plant, setPlant] = useState<PlantPermit | null>(null);
   const [message, setMessage] = useState("");
-  const [requirePin, setRequirePin] = useState(true);
-  const [pin, setPin] = useState("");
-  const [confirming, setConfirming] = useState<"EQUIPMENT_OWNER" | "CRAFT_RECEIVER" | "PERMIT_AUTHORIZER" | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [pad, setPad] = useState<SignOffRequirement | null>(null);
+  const [strokes, setStrokes] = useState("");
   const [issued, setIssued] = useState(false);
   const serverId = form.permitNumber ? form.id : null;
   const online = link === "ready" && Boolean(identity.token);
-
-  useEffect(() => {
-    if (!online || !identity.token) return;
-    void fetchLifecycleRequiresPin(identity.token).then(setRequirePin).catch(() => setRequirePin(true));
-  }, [online, identity.token]);
 
   useEffect(() => {
     if (!online || !identity.token || !serverId) {
@@ -1085,39 +1090,44 @@ function AuthorizationStep({
       .catch(() => setPlant(null));
   }, [online, identity.token, serverId]);
 
-  const eoSigned = plant?.approvals.some((item) => item.decision === "EQUIPMENT_READY") ?? false;
-  const receiverSigned = plant?.approvals.some((item) => item.decision === "ACCEPTED") ?? false;
+  const plan = personnelSignOffPlan(form);
   const canAuthorize = canPerform(identity.user, "PERMIT_AUTHORIZER");
   const authorizerName = identity.user?.displayName || form.names.authorizer || "—";
+  const plantSigned = (decision: string) =>
+    plant?.approvals.some((item) => item.decision === decision && (item.revision ?? plant.revision) === plant.revision) ?? false;
+  const cardSigned = (item: SignOffRequirement) =>
+    plantSigned(item.decision) || signOffCaptured(form.signatures[item.role], !usesAuthenticatedSession(item, identity.user?.id));
+  const serverSignOffsComplete = plan.every((item) => plantSigned(item.decision));
+
+  const rememberSignature = (item: SignOffRequirement, method: string, strokeData?: string) => {
+    const signature = {
+      name: item.assignedName,
+      time: new Date().toISOString(),
+      strokes: strokeData,
+      facilitator: identity.user?.displayName,
+      method,
+      revision: plant?.revision ?? form.currentRevision ?? 1,
+      responsibility: item.responsibility,
+    };
+    updateForm((current) => applyLocalSignature(current, item.role, signature));
+  };
 
   const runConfirm = async () => {
     if (!confirming || !identity.token || !serverId || !plant) {
-      setMessage("Plant connection required.");
+      setMessage("Plant connection required. The signature stays on this device.");
       return;
     }
     setMessage("");
     setSignError("");
     try {
-      const policyPin = await fetchLifecycleRequiresPin(identity.token);
-      setRequirePin(policyPin);
-      if (policyPin && !pin.trim()) {
-        setMessage("Enter your Permit Control PIN to continue.");
-        return;
-      }
-      const confirm = confirmationBody(plant.revision, policyPin ? pin : null, policyPin);
-      if (confirming === "EQUIPMENT_OWNER") {
-        await acknowledgeEquipment(identity.token, serverId, plant.revision, {
-          pin: confirm.pin,
-          confirmationMethod: confirm.confirmationMethod,
-        });
-      } else if (confirming === "CRAFT_RECEIVER") {
-        await actOnPlantPermit(identity.token, serverId, "accept", plant.revision, {
-          pin: confirm.pin,
-          confirmationMethod: confirm.confirmationMethod,
-        });
-      } else {
+      const confirm = confirmationBody(plant.revision, null, false);
+      if (confirming === "PERMIT_AUTHORIZER") {
         if (!canAuthorize) {
           setMessage("PERMIT_AUTHORIZER capability is required.");
+          return;
+        }
+        if (!serverSignOffsComplete) {
+          setMessage("Required sign-offs must be recorded before authorization.");
           return;
         }
         await actOnPlantPermit(identity.token, serverId, "issue", plant.revision, {
@@ -1126,15 +1136,75 @@ function AuthorizationStep({
         });
         setIssued(true);
         updateForm((current) => ({ ...current, lifecycleStatus: "ACTIVE" }));
+      } else if (confirming === "EQUIPMENT_OWNER") {
+        await acknowledgeEquipment(identity.token, serverId, plant.revision, {
+          pin: null,
+          confirmationMethod: confirm.confirmationMethod,
+        });
+      } else if (confirming === "SHIFT_SUPERVISOR") {
+        await acknowledgeShiftSupervisor(identity.token, serverId, plant.revision, {
+          pin: null,
+          confirmationMethod: confirm.confirmationMethod,
+          claimedSignerUserId: null,
+        });
+      } else {
+        await acknowledgeSpecialty(identity.token, serverId, confirming, plant.revision, {
+          pin: null,
+          confirmationMethod: confirm.confirmationMethod,
+        });
       }
       const refreshed = await getPlantPermit(serverId);
       setPlant(refreshed);
       notifyPlantPermitsChanged();
       setConfirming(null);
-      setPin("");
     } catch (error) {
-      setPin("");
       setMessage(signOffMessage(error) || pinMessage(error));
+    }
+  };
+
+  const confirmPad = async () => {
+    if (!pad) return;
+    if (!strokes.includes(",") || strokes.trim().length < 8) {
+      setMessage("Sign in the box, then confirm. A name alone is not a signature.");
+      return;
+    }
+    rememberSignature(pad, "IN_PERSON_SIGNATURE", strokes);
+    if (!online || !identity.token || !serverId || !plant) {
+      setMessage("Signature saved on this device. It stays here until Plant Link can record it. The Permit is not issued offline.");
+      setPad(null);
+      setStrokes("");
+      return;
+    }
+    setMessage("");
+    try {
+      await recordManualSignOff(identity.token, serverId, plant.revision, pad.role, strokes, null);
+      const refreshed = await getPlantPermit(serverId);
+      setPlant(refreshed);
+      notifyPlantPermitsChanged();
+      setPad(null);
+      setStrokes("");
+    } catch (error) {
+      const text = signOffMessage(error) || pinMessage(error);
+      if (text.includes("signed in")) {
+        setPad(null);
+        setConfirming(pad.role);
+        setMessage(text);
+        return;
+      }
+      setMessage(`${text} The signature is still saved on this device.`);
+    }
+  };
+
+  const openSignOff = (item: SignOffRequirement) => {
+    setMessage("");
+    const sessionName = identity.user?.displayName?.trim().toLowerCase();
+    const named = item.assignedName.trim().toLowerCase();
+    const sameSession = usesAuthenticatedSession(item, identity.user?.id)
+      || (item.role !== "CRAFT_RECEIVER" && Boolean(sessionName) && sessionName === named && named !== "assigned person");
+    if (sameSession) setConfirming(item.role);
+    else {
+      setStrokes("");
+      setPad(item);
     }
   };
 
@@ -1160,71 +1230,62 @@ function AuthorizationStep({
     );
   }
 
+  const readyToAuthorize = online && Boolean(serverId) && serverSignOffsComplete && canAuthorize && (plant?.missing.length ?? 1) === 0;
+
   return (
-    <Section index="06" title="REQUIRED SIGN-OFFS">
+    <Section index="06" title="PERMIT SIGN-OFFS">
       <div className="field-grid">
         <div className="form-field span-2">
           <span>Permit Authorizer</span>
           <div className="readonly-value">{authorizerName}</div>
-          <p className="field-help">Auto-populated from the authenticated acting supervisor. Final authorization issues the Permit.</p>
+          <p className="field-help">Auto-populated from the authenticated acting supervisor. The authorizer signs last.</p>
         </div>
       </div>
 
       {!online ? (
-        <p className="field-note">Plant connection required for authoritative sign-offs and Authorize &amp; Issue. Preparation remains available offline.</p>
+        <p className="field-note">Signatures can be captured on this device and are kept until Plant Link is ready. The Permit is not issued offline.</p>
       ) : !serverId ? (
-        <p className="field-note">Synchronize this draft with Plant Link before sign-off. Save the draft while Plant Link is ready, then return here.</p>
-      ) : (
-        <div className="auth-grid">
-          <article className={eoSigned ? "auth signed" : "auth"}>
-            <header>
-              <span className="idx">REQ</span>
-              <h3>Equipment Owner</h3>
-            </header>
-            <div className="auth-name">{plant?.equipmentOwner || form.names.equipmentOwner || "Assigned person"}</div>
-            <div className="auth-time">{eoSigned ? "SIGNED" : "PENDING"}</div>
-            {!eoSigned ? (
-              <button type="button" className="btn" onClick={() => { setMessage(""); setConfirming("EQUIPMENT_OWNER"); }}>
-                SIGN OFF
-              </button>
-            ) : null}
-          </article>
-          <article className={receiverSigned ? "auth signed" : "auth"}>
-            <header>
-              <span className="idx">REQ</span>
-              <h3>Craft / Permit Receiver</h3>
-            </header>
-            <div className="auth-name">{form.craft || plant?.permitReceiver || "Enter craft name on Work Information"}</div>
-            <div className="auth-time">{receiverSigned ? "SIGNED" : "PENDING"}</div>
-            {!receiverSigned ? (
-              <button
-                type="button"
-                className="btn"
-                disabled={!eoSigned || !form.craft.trim()}
-                onClick={() => { setMessage(""); setConfirming("CRAFT_RECEIVER"); }}
-              >
-                RECORD ACKNOWLEDGEMENT
-              </button>
-            ) : null}
-          </article>
-          <article className="auth">
-            <header>
-              <span className="idx">REQ</span>
-              <h3>Permit Authorizer</h3>
-            </header>
-            <div className="auth-name">{authorizerName}</div>
-            <div className="auth-time">FINAL AUTHORIZATION</div>
-            <button
-              type="button"
-              className="btn btn-next"
-              disabled={!eoSigned || !receiverSigned || !canAuthorize || (plant?.missing.length ?? 1) > 0}
-              onClick={() => { setMessage(""); setConfirming("PERMIT_AUTHORIZER"); }}
-            >
-              AUTHORIZE &amp; ISSUE PERMIT
-            </button>
-          </article>
-        </div>
-      )}
+        <p className="field-note">Save this draft while Plant Link is ready so sign-offs can be recorded on the plant record.</p>
+      ) : null}
+
+      <div className="auth-list">
+        {plan.map((item) => {
+          const signed = cardSigned(item);
+          const localOnly = signed && !plantSigned(item.decision);
+          return (
+            <article key={item.role} className={signed ? "auth signed" : "auth"}>
+              <header>
+                <span className="idx">REQ</span>
+                <h3>{item.label}</h3>
+              </header>
+              <div className="auth-name">{item.assignedName}</div>
+              <div className="auth-time">{plantSigned(item.decision) ? "SIGNED" : localOnly ? "SAVED ON DEVICE" : "PENDING"}</div>
+              {!plantSigned(item.decision) ? (
+                <button type="button" className="btn" onClick={() => openSignOff(item)}>
+                  SIGN OFF
+                </button>
+              ) : null}
+            </article>
+          );
+        })}
+        <article className="auth">
+          <header>
+            <span className="idx">REQ</span>
+            <h3>Permit Authorizer</h3>
+          </header>
+          <div className="auth-name">{authorizerName}</div>
+          <div className="auth-time">FINAL AUTHORIZATION</div>
+          {readyToAuthorize ? <p className="kicker">READY TO AUTHORIZE</p> : null}
+          <button
+            type="button"
+            className="btn btn-next"
+            disabled={!readyToAuthorize}
+            onClick={() => { setMessage(""); setConfirming("PERMIT_AUTHORIZER"); }}
+          >
+            AUTHORIZE &amp; ISSUE PERMIT
+          </button>
+        </article>
+      </div>
 
       {message || signError ? <p className="form-error">{message || signError}</p> : null}
 
@@ -1253,18 +1314,34 @@ function AuthorizationStep({
 
       {confirming ? (
         <AdminEditorModal
-          title={confirming === "EQUIPMENT_OWNER" ? "EQUIPMENT OWNER SIGN-OFF" : confirming === "CRAFT_RECEIVER" ? "PERMIT RECEIVER SIGN-OFF" : "AUTHORIZE & ISSUE"}
+          title={confirming === "PERMIT_AUTHORIZER" ? "AUTHORIZE & ISSUE" : `${confirming.replaceAll("_", " ")} SIGN-OFF`}
           code={plant?.permitNumber || form.permitNumber || form.code || "DRAFT"}
           subtitle={`Signing as ${identity.user?.displayName || "—"}`}
-          primaryLabel={confirming === "PERMIT_AUTHORIZER" ? "CONFIRM ISSUE" : "CONFIRM SIGN-OFF"}
-          onClose={() => { setConfirming(null); setPin(""); setMessage(""); }}
+          primaryLabel={confirming === "PERMIT_AUTHORIZER" ? "AUTHORIZE & ISSUE PERMIT" : "CONFIRM SIGN-OFF"}
+          onClose={() => { setConfirming(null); setMessage(""); }}
           onSave={() => void runConfirm()}
           error={message || undefined}
         >
-          <p className="correction-copy">{SIGN_OFF_ATTESTATIONS[confirming]}</p>
-          {requirePin ? <PinInput label="PIN" purpose="current" value={pin} onChange={setPin} /> : (
-            <p className="correction-copy">Confirm to record this decision for the authenticated acting user. No free-text signature is used.</p>
-          )}
+          <p className="correction-copy">{SIGN_OFF_ATTESTATIONS[confirming] || SIGNATURE_ATTESTATION}</p>
+          <p className="correction-copy">The signed-in user confirms this action. A routine PIN is not requested.</p>
+        </AdminEditorModal>
+      ) : null}
+      {pad ? (
+        <AdminEditorModal
+          title={`${pad.label.toUpperCase()} SIGN-OFF`}
+          code={plant?.permitNumber || form.permitNumber || form.code || "DRAFT"}
+          subtitle={pad.assignedName}
+          primaryLabel="CONFIRM SIGN-OFF"
+          onClose={() => { setPad(null); setStrokes(""); setMessage(""); }}
+          onSave={() => void confirmPad()}
+          error={message || undefined}
+        >
+          <p className="correction-copy">{SIGNATURE_ATTESTATION}</p>
+          <p className="field-help">Signature</p>
+          <SignaturePad onChange={(value) => setStrokes(value)} />
+          <button type="button" className="btn btn-ghost" onClick={() => { setPad(null); setStrokes(""); setMessage(""); }}>
+            CANCEL
+          </button>
         </AdminEditorModal>
       ) : null}
     </Section>

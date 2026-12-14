@@ -62,8 +62,27 @@ public static class WorkActivityMapping
         return codes;
     }
 
+    /// <summary>
+    /// Work Activities are the selectable catalog stored in work_types.
+    /// These codes drive classification and cannot be disabled without a rejected save.
+    /// </summary>
+    public static bool IsProtectedActivity(string? code) =>
+        !string.IsNullOrWhiteSpace(code) && Codes.Contains(code.Trim(), StringComparer.OrdinalIgnoreCase);
+
     public static bool RequiresLotoIsolation(IEnumerable<string>? activities) =>
         Normalize(activities).Contains(ControlOfHazardousEnergy, StringComparer.Ordinal);
+
+    public static IReadOnlyList<(string Code, string Name, string Description, int Order)> Catalog { get; } =
+    [
+        (Entry, "Entry", "Recorded for review. Does not assign a specialty classification.", 10),
+        (HotWork, "Hot Work", "Activates the Hot Work classification.", 20),
+        (ControlOfHazardousEnergy, "Control of Hazardous Energy", "Activates the LOTO isolation module.", 30),
+        (LineBreak, "Line Break", "Recorded for review. Does not assign a specialty classification.", 40),
+        (ConfinedSpace, "Confined Space", "Activates the Confined Space classification.", 50),
+        (Excavation, "Excavation", "Activates the Excavation classification.", 60),
+        (LiveElectrical, "Live Electrical Work", "Activates the Live Electrical classification.", 70),
+        (OpeningBlinding, "Opening & Blinding", "Activates the Opening & Blinding classification.", 80),
+    ];
 
     public static IReadOnlyList<string> Unresolved(IEnumerable<string>? activities) =>
         Normalize(activities)

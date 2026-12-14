@@ -28,6 +28,12 @@ const LABELS: Record<string, string> = {
   rescue: "Rescue",
   PPE: "PPE",
   "other controls": "Other Controls",
+  BARRICADES: "Barricades",
+  VENTILATION: "Ventilation",
+  MONITORING: "Monitoring",
+  FIRE_WATCH: "Fire Watch",
+  RESCUE: "Rescue",
+  OTHER_CONTROLS: "Other Controls",
   H2S: "H2S",
   LEL: "LEL",
   O2: "O2",
@@ -42,6 +48,15 @@ for (const item of FIRE_EXTINGUISHER_TYPES) LABELS[item.code] = item.name;
 for (const item of WORK_PLATFORMS) LABELS[item.code] = item.name;
 for (const item of CONTROL_ADDITIONS) LABELS[item.code] = item.name;
 
+const publishedLabels = new Map<string, string>();
+
+/** Published catalog names, including disabled rows, override the built-in label map. */
+export function rememberCatalogLabels(items: { code: string; name: string }[]): void {
+  for (const item of items) {
+    if (item.code) publishedLabels.set(item.code, item.name);
+  }
+}
+
 export function catalogLabel(code: string): string {
-  return LABELS[code] ?? code;
+  return publishedLabels.get(code) ?? LABELS[code] ?? code;
 }

@@ -296,6 +296,17 @@ internal static class ModelConfiguration
             entity.Property(item => item.Action).HasMaxLength(40).IsRequired();
             entity.Property(item => item.ActionTarget).HasMaxLength(40).IsRequired();
         });
+        model.Entity<PublishedCatalogItem>(entity =>
+        {
+            entity.ToTable("published_catalog_items");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Catalog).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.Code).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.Name).HasMaxLength(160).IsRequired();
+            entity.Property(item => item.Description).HasMaxLength(500);
+            entity.Property(item => item.Classification).HasMaxLength(40);
+            entity.HasIndex(item => new { item.ConfigurationVersion, item.Catalog, item.Code }).IsUnique();
+        });
         model.Entity<ConfigurationAudit>(entity =>
         {
             entity.ToTable("configuration_audits");
@@ -495,8 +506,34 @@ internal static class ModelConfiguration
             entity.Property(item => item.WindowsUsernameSnapshot).HasMaxLength(80);
             entity.Property(item => item.ConfirmationMethod).HasMaxLength(40);
             Timestamp(entity.Property(item => item.DecidedAt));
+            Timestamp(entity.Property(item => item.InvalidatedAt));
             entity.HasOne(item => item.Permit).WithMany().HasForeignKey(item => item.PermitId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<User>().WithMany().HasForeignKey(item => item.UserId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        model.Entity<PermitSignatureArtifact>(entity =>
+        {
+            entity.ToTable("permit_signature_artifacts");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.MediaType).HasMaxLength(80).IsRequired();
+            entity.Property(item => item.StrokeData).IsRequired();
+            Timestamp(entity.Property(item => item.CapturedAt));
+        });
+
+        model.Entity<PermitSignature>(entity =>
+        {
+            entity.ToTable("permit_signatures");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Role).HasMaxLength(80).IsRequired();
+            entity.Property(item => item.PrintedName).HasMaxLength(160).IsRequired();
+            entity.Property(item => item.ConfirmationMethod).HasMaxLength(40).IsRequired();
+            Timestamp(entity.Property(item => item.SignedAt));
+            Timestamp(entity.Property(item => item.InvalidatedAt));
+            entity.HasIndex(item => new { item.PermitId, item.PermitRevision, item.Role });
+            entity.HasOne<Permit>().WithMany().HasForeignKey(item => item.PermitId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<User>().WithMany().HasForeignKey(item => item.SignerUserId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<User>().WithMany().HasForeignKey(item => item.FacilitatingUserId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<PermitSignatureArtifact>().WithMany().HasForeignKey(item => item.ArtifactId).OnDelete(DeleteBehavior.Restrict);
         });
 
         model.Entity<PermitModule>(entity =>

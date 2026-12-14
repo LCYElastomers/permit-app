@@ -167,7 +167,7 @@ export interface AuthRole {
 export function authorizationRoles(draft: PermitDraft): AuthRole[] {
   const roles: AuthRole[] = [
     { id: "supervisor", label: "Shift Supervisor", required: true },
-    { id: "requester", label: "Requester", required: true },
+    { id: "requester", label: "Requester", required: false },
     { id: "craft", label: "Craft / Permit Receiver", required: true },
   ];
   const seen = new Set(roles.map((role) => role.id));

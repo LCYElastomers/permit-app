@@ -302,6 +302,36 @@ public sealed class DirectoryService(PermitDbContext database, PublishedFormPack
         PlantConfirmAsync(token, permitId, pin, confirmationMethod, (actor, permit, _, _, _, _, approvals, participants, _, _, confirmation) =>
             PlantWorkflow.AcceptReceiver(permit, actor.User, actor.Credential, actor.Roles, participants, approvals, confirmation, revision, Now(), hasher, deviceId), cancellationToken);
 
+    public Task<string?> AcknowledgeShiftSupervisorAsync(string? token, Guid permitId, string? pin, int revision, Guid? deviceId, string? confirmationMethod, Guid? claimedSignerUserId, CancellationToken cancellationToken) =>
+        PlantConfirmAsync(token, permitId, pin, confirmationMethod, (actor, permit, _, _, _, _, _, participants, _, _, confirmation) =>
+            PlantWorkflow.AcknowledgeShiftSupervisor(
+                permit,
+                actor.User,
+                actor.Credential,
+                actor.Roles,
+                participants,
+                confirmation with { ClaimedSignerUserId = claimedSignerUserId },
+                revision,
+                Now(),
+                hasher,
+                deviceId), cancellationToken);
+
+    public Task<string?> RecordManualSignOffAsync(string? token, Guid permitId, string role, int revision, Guid? deviceId, string signatureStrokes, Guid? claimedSignerUserId, CancellationToken cancellationToken) =>
+        PlantConfirmAsync(token, permitId, null, nameof(SignOffConfirmationMethod.IN_PERSON_SIGNATURE), (actor, permit, _, _, _, _, approvals, participants, _, _, confirmation) =>
+            PlantWorkflow.RecordManualSignOff(
+                permit,
+                actor.User,
+                actor.Credential,
+                actor.Roles,
+                participants,
+                approvals,
+                role,
+                confirmation with { SignatureStrokes = signatureStrokes, ClaimedSignerUserId = claimedSignerUserId },
+                revision,
+                Now(),
+                hasher,
+                deviceId), cancellationToken);
+
     public Task<string?> ActivateAsync(string? token, Guid permitId, string pin, int revision, string? actingRole, Guid? deviceId, CancellationToken cancellationToken) =>
         ActorLifecycle(token, permitId, (actor, permit, hazards, ppe, modules, approvals, qualified, history) =>
             LifecycleCommands.Activate(permit, actor.User, actor.Credential, actor.Roles, approvals, modules, qualified, hazards, ppe, pin, revision, actingRole, Now(), hasher, deviceId, history), cancellationToken);
@@ -366,8 +396,8 @@ public sealed class DirectoryService(PermitDbContext database, PublishedFormPack
     public async Task<string?> IssueAsync(string? token, Guid permitId, string? pin, int revision, Guid? deviceId, string? confirmationMethod, CancellationToken cancellationToken)
     {
         var blockers = await RequirementBlockersAsync(permitId, cancellationToken);
-        return await PlantConfirmAsync(token, permitId, pin, confirmationMethod, (actor, permit, hazards, controls, ppe, modules, approvals, _, qualified, atmosphereReady, confirmation) =>
-            PlantWorkflow.Issue(permit, actor.User, actor.Credential, actor.Roles, approvals, modules, qualified, permit.Area?.Name, hazards, controls, ppe, atmosphereReady, confirmation, revision, Now(), hasher, deviceId, blockers), cancellationToken);
+        return await PlantConfirmAsync(token, permitId, pin, confirmationMethod, (actor, permit, hazards, controls, ppe, modules, approvals, participants, qualified, atmosphereReady, confirmation) =>
+            PlantWorkflow.Issue(permit, actor.User, actor.Credential, actor.Roles, approvals, modules, qualified, permit.Area?.Name, hazards, controls, ppe, atmosphereReady, confirmation, revision, Now(), hasher, deviceId, blockers, participants), cancellationToken);
     }
 
     private async Task<IReadOnlyList<string>> RequirementBlockersAsync(Guid permitId, CancellationToken cancellationToken)
@@ -637,6 +667,8 @@ public sealed class DirectoryService(PermitDbContext database, PublishedFormPack
         if (result.Forget is not null) database.UserPinHistories.RemoveRange(result.Forget);
         if (result.Error is not null) return result.Error;
         if (result.Approval is not null) database.PermitApprovals.Add(result.Approval);
+        if (result.SignatureArtifact is not null) database.PermitSignatureArtifacts.Add(result.SignatureArtifact);
+        if (result.Signature is not null) database.PermitSignatures.Add(result.Signature);
         if (result.Event is not null) database.PermitEvents.Add(result.Event);
         if (result.Revision is not null) database.PermitRevisions.Add(result.Revision);
         if (result.Hazard is not null) database.PermitHazards.Add(result.Hazard);
@@ -766,7 +798,9 @@ public sealed class DirectoryService(PermitDbContext database, PublishedFormPack
         var ppe = await database.PermitPpe.AsNoTracking().Where(item => item.PermitId == permit.Id).Select(item => item.Label).ToListAsync(cancellationToken);
         var modules = await database.PermitModules.AsNoTracking().Where(item => item.PermitId == permit.Id).Select(item => item.Kind.ToString()).ToListAsync(cancellationToken);
         var moduleKinds = await database.PermitModules.AsNoTracking().Where(item => item.PermitId == permit.Id).Select(item => item.Kind).ToListAsync(cancellationToken);
-        var approvals = await database.PermitApprovals.AsNoTracking().Where(item => item.PermitId == permit.Id).ToListAsync(cancellationToken);
+        var approvals = await database.PermitApprovals.AsNoTracking()
+            .Where(item => item.PermitId == permit.Id && item.InvalidatedAt == null)
+            .ToListAsync(cancellationToken);
         var historyTypes = new[]
         {
             PermitEventType.SUBMITTED,

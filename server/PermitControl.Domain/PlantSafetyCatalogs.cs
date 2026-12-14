@@ -55,19 +55,23 @@ public static class PlantSafetyCatalogs
         ("OTHER", "Other", 900),
     ];
 
-    /// <summary>Legacy operator hazard codes deactivated (not deleted) for historical compatibility.</summary>
-    public static IReadOnlyList<(string Code, string Name)> ObsoleteHazards { get; } =
+    /// <summary>
+    /// Hazard choices the Permit form offered before hazards.xlsx.
+    /// fall and other are the same selections as FALL and OTHER and are not repeated.
+    /// These stay selectable. They are not development placeholders.
+    /// </summary>
+    public static IReadOnlyList<(string Code, string Name, int Order)> PreviouslySelectableHazards { get; } =
     [
-        ("ATMOSPHERIC", "Atmospheric"),
-        ("STORED_ENERGY", "Stored Energy"),
-        ("FIRE_HOT_WORK", "Fire / Hot Work"),
-        ("ENGULFMENT", "Engulfment"),
-        ("EXCAVATION_CAVE_IN", "Excavation / Cave-In"),
-        ("UNDERGROUND_UTILITIES", "Underground Utilities"),
-        ("TRAFFIC", "Traffic"),
-        ("WATER", "Water"),
-        ("ELECTRICAL", "Electrical"),
-        // Legacy spaced codes cannot be stored as CatalogRules codes; kept for reporting only.
+        ("atmospheric", "Atmospheric", 1010),
+        ("stored energy", "Stored Energy", 1020),
+        ("chemical exposure", "Chemical Exposure", 1030),
+        ("fire/hot work", "Fire / Hot Work", 1040),
+        ("engulfment", "Engulfment", 1050),
+        ("excavation/cave-in", "Excavation / Cave-In", 1060),
+        ("underground utilities", "Underground Utilities", 1070),
+        ("traffic", "Traffic", 1080),
+        ("water", "Water", 1090),
+        ("electrical", "Electrical", 1100),
     ];
 
     public static IReadOnlyList<(string Code, string Name, int Order)> PlantStandardPpe { get; } =
@@ -119,6 +123,27 @@ public static class PlantSafetyCatalogs
     [
         ("FIRE_EXTINGUISHER", "Fire Extinguisher", 200),
         ("FALL_PROTECTION_HARNESS", "Fall Protection Harness", 210),
+    ];
+
+    /// <summary>
+    /// Selectable controls, using the codes Permit creation already stores.
+    /// A control is available for selection. It is mandatory only when an approved rule says so.
+    /// Fire extinguisher types are a separate catalog, not PPE.
+    /// </summary>
+    public static IReadOnlyList<(string Code, string Name, int Order)> Controls { get; } =
+    [
+        ("JSA", "JSA", 10),
+        ("SOP", "SOP", 20),
+        ("LOTO", "LOTO", 30),
+        ("barricades", "Barricades", 40),
+        ("ventilation", "Ventilation", 50),
+        ("monitoring", "Monitoring", 60),
+        ("fire watch", "Fire Watch", 70),
+        ("rescue", "Rescue", 80),
+        ("PPE", "PPE", 90),
+        ("FIRE_EXTINGUISHER", "Fire Extinguisher", 200),
+        ("FALL_PROTECTION_HARNESS", "Fall Protection Harness", 210),
+        ("other controls", "Other Controls", 900),
     ];
 
     public static FormCatalogItem[] ToFormItems(

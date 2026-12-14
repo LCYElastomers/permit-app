@@ -2,7 +2,7 @@ import { apiRequest } from "../lib/api/client";
 import { ApiError } from "../lib/api/errors";
 import { authHeaders } from "./plantDirectory";
 
-export type ConfirmationMethod = "PIN" | "EXPLICIT_SESSION_CONFIRMATION";
+export type ConfirmationMethod = "PIN" | "EXPLICIT_SESSION_CONFIRMATION" | "IN_PERSON_SIGNATURE";
 
 export interface LifecycleConfirmBody {
   revision: number;
@@ -48,7 +48,9 @@ export const SIGN_OFF_ATTESTATIONS: Record<string, string> = {
   EQUIPMENT_OWNER:
     "I confirm that the affected equipment/process has been prepared for the work described in this Permit.",
   CRAFT_RECEIVER:
-    "I record Craft / Permit Receiver acknowledgement for the named receiver on this Permit. The authenticated acting user is recorded for accountability.",
+    "I have reviewed the Permit scope, hazards, controls, and applicable requirements.",
+  SHIFT_SUPERVISOR:
+    "I have reviewed the Permit scope, hazards, controls, and applicable requirements.",
   PERMIT_AUTHORIZER:
     "I authorize and issue this Permit. Work is authorized under the conditions recorded on this Permit.",
   FIRE_WATCH: "I acknowledge my Fire Watch responsibilities for this Permit.",
@@ -85,8 +87,16 @@ export function signOffMessage(error: unknown): string {
       return "Shift Supervisor selection is required.";
     case "shift-supervisor-invalid":
       return "Select a Shift Supervisor from the approved roster.";
+    case "shift-supervisor-signoff-required":
+      return "Shift Supervisor sign-off required.";
+    case "signature-required":
+      return "An in-person signature must be confirmed. Entering a name does not sign the Permit.";
+    case "facilitator-is-not-the-signer":
+      return "The facilitating user is not recorded as the signer.";
+    case "use-authenticated-signoff":
+      return "This person is signed in. Confirm the sign-off with that session.";
     case "signer-mismatch":
-      return "Sign-off must use the authenticated acting user.";
+      return "The signed-in user cannot sign as another person.";
     case "pin-required":
       return "A Permit Control PIN is required for this action.";
     case "plant-connection-required":

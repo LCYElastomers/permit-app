@@ -16,9 +16,14 @@ public sealed class FormsController(IDatabaseAvailability database, PublishedFor
     public async Task<ActionResult<PublishedFormPackView>> Published(CancellationToken cancellationToken)
     {
         if (Unavailable() is { } unavailable) return unavailable;
-        var pack = await forms.GetPublishedAsync(cancellationToken);
-        var catalogs = await forms.GetCatalogsAsync(cancellationToken);
-        return Ok(new PublishedFormPackView(pack.ConfigurationVersion, pack.Fields, pack.Rules, catalogs));
+        var configuration = await forms.ReadAsync(cancellationToken);
+        return Ok(new PublishedFormPackView(
+            configuration.Pack.ConfigurationVersion,
+            configuration.Pack.Fields,
+            configuration.Pack.Rules,
+            configuration.Catalogs,
+            configuration.ConfigurationReady,
+            configuration.PublishedAt));
     }
 
     private ObjectResult? Unavailable() =>
